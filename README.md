@@ -1,46 +1,46 @@
 # TgBridgeLinker
 
-Paper addon for [tgbridge](https://github.com/vanutp/tgbridge) that links Telegram accounts to Minecraft accounts.
+Аддон для Paper и [tgbridge](https://github.com/vanutp/tgbridge), который привязывает Telegram-аккаунт к Minecraft-аккаунту.
 
-## What it does
+## Что делает
 
-- Blocks messages from Telegram users who have not linked a Minecraft account.
-- Gives the player a short code in game (`/tg link`). The player sends `/link CODE` to the Telegram bot to confirm.
-- When a linked Telegram user writes in chat, the plugin forwards the message as the linked Minecraft player name.
-- If a Discord webhook is set, the message is posted to Discord with that Minecraft name and skin avatar.
+- Не пропускает в игровой чат сообщения из Telegram, если аккаунт не привязан.
+- Даёт игроку короткий код в игре (`/tg link`). Игрок отправляет `/link CODE` боту в Telegram, и привязка готова.
+- Если Telegram-аккаунт привязан, сообщение в игре и Discord отправляется от имени привязанного Minecraft-ника.
+- Если указан Discord webhook, сообщение в Discord уходит с именем и скином этого Minecraft-аккаунта.
 
-The link is stored by Telegram user ID, so changing a Telegram username does not break it.
+Привязка хранится по Telegram ID, поэтому смена username в Telegram её не ломает.
 
-## Requirements
+## Требования
 
-- Paper (or a Paper fork) 1.19+
-- [tgbridge](https://modrinth.com/plugin/tgbridge) installed (tested with 0.9.14)
+- Paper (или форк Paper) 1.19+
+- Установленный [tgbridge](https://modrinth.com/plugin/tgbridge) (проверялось на 0.9.14)
 
-## Setup
+## Установка
 
-1. Put the jar into `plugins/`.
-2. Start the server once to create `plugins/TgBridgeLinker/config.yml`.
-3. Set `discord-webhook-url` if you want Discord messages to use the Minecraft skin avatar.
-4. If you use the webhook mode, set `integrations.discord.toDiscordFmt` to `""` in tgbridge config. This avoids duplicate Telegram messages in Discord.
-5. Reload the plugin.
+1. Положи jar в `plugins/`.
+2. Запусти сервер один раз, чтобы появился `plugins/TgBridgeLinker/config.yml`.
+3. Укажи `discord-webhook-url`, если нужен аватар со скином в Discord.
+4. Если используешь webhook-режим, поставь `integrations.discord.toDiscordFmt: ""` в конфиге tgbridge. Так не будет дублей сообщений из Telegram в Discord.
+5. Перезагрузи плагин.
 
-## Commands
+## Команды
 
-Player commands (`tgbridgelinker.use`):
+Для игроков (`tgbridgelinker.use`):
 
-- `/tg link` - create a link code
-- `/tg status` - show current link
-- `/tg unlink` - remove your link
+- `/tg link` - получить код привязки
+- `/tg status` - посмотреть статус привязки
+- `/tg unlink` - отвязать свой аккаунт
 
-Admin commands (`tgbridgelinker.admin`):
+Для админа (`tgbridgelinker.admin`):
 
-- `/tg reload` - reload config and links
-- `/tg info <nick|tgId|uuid>` - show link details
-- `/tg unlink <nick|tgId|uuid>` - remove a link
+- `/tg reload` - перезагрузить конфиг и ссылки
+- `/tg info <ник|tgId|uuid>` - посмотреть данные привязки
+- `/tg unlink <ник|tgId|uuid>` - отвязать аккаунт
 
-Aliases: `/tglink`, `/tglinkadmin`.
+Алиасы: `/tglink`, `/tglinkadmin`.
 
-## Config
+## Конфиг
 
 `plugins/TgBridgeLinker/config.yml`:
 
@@ -49,8 +49,8 @@ code-ttl-seconds: 600
 notify-unlinked: true
 notify-cooldown-seconds: 60
 
-# Only these Minecraft chat names are forwarded to Telegram.
-# Empty list means all chats.
+# Какие чаты Minecraft отправлять в Telegram.
+# Пустой список = все чаты.
 mc-chat-allowlist:
   - global
 
@@ -62,11 +62,11 @@ discord-avatar-url: "https://mc-heads.net/avatar/%uuid%/128.png"
 discord-message-format: "%text%\n-# из Telegram"
 ```
 
-`minecraft-format` and `discord-message-format` placeholders: `%mc_name%`, `%text%`, `%tg_name%`, `%tg_id%`.
+Плейсхолдеры для `minecraft-format` и `discord-message-format`: `%mc_name%`, `%text%`, `%tg_name%`, `%tg_id%`.
 
-## Build
+## Сборка
 
-The project has no Maven/Gradle wrapper in this repository. Compile against a Paper API jar and the tgbridge jar:
+В репозитории нет Maven/Gradle wrapper. Компиляция идёт против Paper API и jar tgbridge:
 
 ```bash
 javac --release 17 -cp "paper-api.jar:tgbridge.jar" -d build/classes src/main/java/dev/lantern/tgbridgelinker/TgBridgeLinkerPlugin.java
@@ -74,7 +74,7 @@ cp -r src/main/resources/* build/classes/
 jar cf TgBridgeLinker-1.0.0.jar -C build/classes .
 ```
 
-## Notes
+## Примечания
 
-- Telegram `/link` handling is registered through tgbridge's bot handler. TelegramBot has no API to remove a handler, so avoid frequent PlugMan reloads on a live server.
-- With webhook mode enabled, text messages and common media placeholders are forwarded. Files themselves are not uploaded to the Discord webhook.
+- Обработчик `/link` в Telegram регистрируется через bot handler tgbridge. У TelegramBot нет API для снятия handler'а, поэтому частые PlugMan reload на живом сервере лучше не делать.
+- В webhook-режиме пересылаются текстовые сообщения и обычные плейсхолдеры медиа. Сами файлы в Discord webhook не загружаются.
