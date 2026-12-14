@@ -1,0 +1,50 @@
+# How long a /tg link code stays valid (seconds)
+code-ttl-seconds: 600
+
+# If true, unlinked Telegram users get a DM/reply in Telegram telling them to link.
+notify-unlinked: true
+
+# Cooldown for the unlinked notice per Telegram user (seconds)
+notify-cooldown-seconds: 60
+
+# Only forward these Minecraft chat names to Telegram (empty list = allow all).
+# Prevents local/private Chatty chats from leaking to Telegram.
+mc-chat-allowlist:
+  - global
+
+# Forward linked Telegram messages as the linked Minecraft account.
+# When enabled, the original tgbridge TG->MC forwarding is cancelled and this plugin sends the message instead.
+forward-as-linked-mc: true
+
+# Minecraft chat format for forwarded TG messages (when forward-as-linked-mc is enabled).
+# Placeholders: %mc_name%, %text%, %tg_name%, %tg_id%
+minecraft-format: "&#4DB8D9%mc_name% &#1E6E87› &#8FD3E8%text%"
+
+# Also send to Discord as a webhook using the linked MC identity.
+# If empty, Discord forwarding is skipped (you can rely on DiscordSRV picking up MC chat instead).
+# Recommended: put a Discord webhook URL for the same channel as your bridge.
+discord-webhook-url: ""
+
+# Avatar URL for Discord webhook. Placeholders: %uuid%, %name%
+discord-avatar-url: "https://mc-heads.net/avatar/%uuid%/128.png"
+
+# Discord message content. Placeholders: %mc_name%, %text%, %tg_name%, %tg_id%
+discord-message-format: "%text%\n-# из Telegram"
+
+messages:
+  only-player: "&#1E6E87› &#8FD3E8Эту команду может использовать только игрок."
+  code-created: "&#1E6E87› &#8FD3E8Код привязки: &#4DB8D9%code%&#8FD3E8. Отправь боту в Telegram: &#4DB8D9/link %code% &#1E6E87(код действует %minutes% мин.)"
+  already-linked: "&#1E6E87› &#8FD3E8Этот аккаунт уже привязан к Telegram &#4DB8D9%tg_name% &#1E6E87(%tg_id%)&#8FD3E8. Сначала &#4DB8D9/tg link unlink&#8FD3E8."
+  status-linked: "&#1E6E87› &#8FD3E8Привязан к Telegram: &#4DB8D9%tg_name% &#1E6E87(%tg_id%)&#8FD3E8."
+  status-not-linked: "&#1E6E87› &#8FD3E8Telegram не привязан. Используй &#4DB8D9/tg link&#8FD3E8."
+  unlinked: "&#1E6E87› &#8FD3E8Привязка Telegram удалена."
+  not-linked: "&#1E6E87› &#8FD3E8У тебя нет привязки Telegram."
+  reload: "&#1E6E87› &#8FD3E8TgBridgeLinker перезагружен."
+  no-permission: "&#1E6E87› &#8FD3E8Недостаточно прав."
+  admin-unlinked: "&#1E6E87› &#8FD3E8Привязка удалена: &#4DB8D9%target%&#8FD3E8."
+  admin-not-found: "&#1E6E87› &#8FD3E8Привязка не найдена: &#4DB8D9%target%&#8FD3E8."
+  admin-info: "&#1E6E87› &#4DB8D9%target% &#1E6E87-> &#8FD3E8tgId=&#4DB8D9%tg_id%&#8FD3E8, tgName=&#4DB8D9%tg_name%&#8FD3E8, uuid=&#4DB8D9%uuid%&#8FD3E8, name=&#4DB8D9%name%"
+  tg-link-success: "✅ Minecraft-аккаунт %mc_name% привязан к этому Telegram."
+  tg-link-invalid: "❌ Код не найден или истёк. Получи новый в игре: /tg link."
+  tg-link-already: "ℹ️ Этот Telegram уже привязан к Minecraft-аккаунту %mc_name%."
+  tg-not-linked: "Чтобы писать в игровой чат из Telegram, сначала привяжи аккаунт: в игре напиши /tg link, затем отправь сюда /link КОД."

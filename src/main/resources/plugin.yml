@@ -1,0 +1,20 @@
+name: TgBridgeLinker
+main: dev.lantern.tgbridgelinker.TgBridgeLinkerPlugin
+version: 1.0.0
+api-version: '1.19'
+author: lantern
+depend:
+  - tgbridge
+description: Requires Telegram-Minecraft account linking before TG messages are forwarded to game chat.
+commands:
+  tg:
+    description: Telegram link commands.
+    usage: /tg <link|status|unlink|reload|info>
+    aliases: [tglink, tglinkadmin]
+permissions:
+  tgbridgelinker.use:
+    description: Use /tg link/status/unlink
+    default: true
+  tgbridgelinker.admin:
+    description: Manage Telegram links
+    default: op
