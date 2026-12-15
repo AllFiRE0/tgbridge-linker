@@ -57,10 +57,17 @@ public final class InteractiveRenderService {
         if (item == null) return null;
         if (isIcdsrAddonPresent()) {
             try {
+                // как в Discord: подробный тултип (название, чары, лор, атрибуты); иконка - запасной вариант
+                byte[] tooltip = renderTooltipViaIcdsr(player, item);
+                if (tooltip != null) return tooltip;
+            } catch (Throwable t) {
+                plugin.getLogger().log(Level.WARNING, "ICDSR tooltip render failed, using icon: " + t, t);
+            }
+            try {
                 byte[] out = renderItemViaIcdsr(player, item);
                 if (out != null) return out;
             } catch (Throwable t) {
-                plugin.getLogger().log(Level.FINE, "ICDSR item render failed: " + t.getMessage());
+                plugin.getLogger().log(Level.WARNING, "ICDSR item render failed: " + t, t);
             }
         }
         return null;
@@ -73,10 +80,61 @@ public final class InteractiveRenderService {
                 byte[] out = renderInventoryViaIcdsr(player, inventory, isEnder);
                 if (out != null) return out;
             } catch (Throwable t) {
-                plugin.getLogger().log(Level.FINE, "ICDSR inventory render failed: " + t.getMessage());
+                plugin.getLogger().log(Level.WARNING, "ICDSR inventory render failed: " + t, t);
             }
         }
         return null;
+    }
+
+    private byte[] renderTooltipViaIcdsr(Player player, ItemStack item) throws Exception {
+        Class<?> imageGen = Class.forName("com.loohp.interactivechatdiscordsrvaddon.graphics.ImageGeneration");
+        Class<?> utils = Class.forName("com.loohp.interactivechatdiscordsrvaddon.utils.DiscordItemStackUtils");
+        Class<?> factory = Class.forName("com.loohp.interactivechat.objectholders.ICPlayerFactory");
+        Object icPlayer = factory.getMethod("getICPlayer", Player.class).invoke(null, player);
+
+        Method getToolTip = null;
+        for (Method m : utils.getMethods()) {
+            Class<?>[] p = m.getParameterTypes();
+            if (m.getName().equals("getToolTip") && p.length == 3 && ItemStack.class.isAssignableFrom(p[0])
+                    && p[1].getName().endsWith("OfflineICPlayer") && p[2] == boolean.class) { getToolTip = m; break; }
+        }
+        if (getToolTip == null) throw new NoSuchMethodException("DiscordItemStackUtils.getToolTip(ItemStack, OfflineICPlayer, boolean)");
+        Object toolTip = getToolTip.invoke(null, item, icPlayer, Boolean.TRUE);
+        if ((Boolean) toolTip.getClass().getMethod("isHideTooltip").invoke(toolTip)) return null;
+        Object components = toolTip.getClass().getMethod("getComponents").invoke(toolTip);
+
+        Object key = null;
+        try {
+            Class<?> nms = Class.forName("com.loohp.interactivechatdiscordsrvaddon.nms.NMSAddon");
+            Object wrapper = nms.getMethod("getInstance").invoke(null);
+            for (Method m : wrapper.getClass().getMethods()) {
+                if (m.getName().equals("getCustomTooltipResourceLocation") && m.getParameterCount() == 1) {
+                    key = m.invoke(wrapper, item);
+                    break;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        Method render = null;
+        for (Method m : imageGen.getMethods()) {
+            Class<?>[] p = m.getParameterTypes();
+            if (m.getName().equals("getToolTipImage") && p.length == 2 && java.util.List.class.isAssignableFrom(p[0])) { render = m; break; }
+        }
+        if (render == null) throw new NoSuchMethodException("ImageGeneration.getToolTipImage(List, Key)");
+        Object result = render.invoke(null, components, key);
+        if (!(result instanceof BufferedImage img)) return null;
+        return toPng(upscale(img, 4));
+    }
+
+    /** Пиксельная графика Minecraft: увеличиваем без сглаживания, иначе в Telegram картинка мелкая. */
+    private static BufferedImage upscale(BufferedImage src, int k) {
+        BufferedImage out = new BufferedImage(src.getWidth() * k, src.getHeight() * k, BufferedImage.TYPE_INT_ARGB);
+        java.awt.Graphics2D g = out.createGraphics();
+        g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+        g.drawImage(src, 0, 0, out.getWidth(), out.getHeight(), null);
+        g.dispose();
+        return out;
     }
 
     private byte[] renderItemViaIcdsr(Player player, ItemStack item) throws Exception {
@@ -85,20 +143,11 @@ public final class InteractiveRenderService {
         Method getICPlayer = icPlayerFactory.getMethod("getICPlayer", Player.class);
         Object icPlayer = getICPlayer.invoke(null, player);
 
-        Method target = null;
-        for (Method m : imageGen.getMethods()) {
-            if (!m.getName().equals("getItemStackImage")) continue;
-            Class<?>[] p = m.getParameterTypes();
-            if (p.length >= 2 && ItemStack.class.isAssignableFrom(p[1])) { target = m; break; }
-        }
-        if (target == null) {
-            for (Method m : imageGen.getMethods()) {
-                if (m.getName().equals("getItemStackImage")) { target = m; break; }
-            }
-        }
-        if (target == null) return null;
+        Method target = exact(imageGen, "getItemStackImage", ItemStack.class);
+        if (target == null) throw new NoSuchMethodException("ImageGeneration.getItemStackImage(ItemStack, OfflineICPlayer)");
         Object[] args = buildArgs(target.getParameterTypes(), icPlayer, player, item, null);
         Object result = target.invoke(null, args);
+        if (result instanceof BufferedImage img) return toPng(upscale(img, img.getWidth() < 128 ? 4 : 1));
         return imageResultToBytes(result);
     }
 
@@ -108,27 +157,21 @@ public final class InteractiveRenderService {
         Method getICPlayer = icPlayerFactory.getMethod("getICPlayer", Player.class);
         Object icPlayer = getICPlayer.invoke(null, player);
 
-        String methodName = isEnder ? "getInventoryImage" : "getPlayerInventoryImage";
-        // for ender we'll use getInventoryImage(inventory, title, player) if present
-        Method target = null;
-        if (isEnder) {
-            for (Method m : imageGen.getMethods()) {
-                if (m.getName().equals("getInventoryImage")) { target = m; break; }
-            }
-        } else {
-            for (Method m : imageGen.getMethods()) {
-                if (m.getName().equals("getPlayerInventoryImage")) { target = m; break; }
-            }
-            if (target == null) {
-                for (Method m : imageGen.getMethods()) {
-                    if (m.getName().equals("getInventoryImage")) { target = m; break; }
-                }
-            }
-        }
-        if (target == null) return null;
+        Method target = exact(imageGen, isEnder ? "getInventoryImage" : "getPlayerInventoryImage", Inventory.class);
+        if (target == null) throw new NoSuchMethodException("ImageGeneration." + (isEnder ? "getInventoryImage" : "getPlayerInventoryImage") + "(Inventory, OfflineICPlayer)");
         Object[] args = buildArgs(target.getParameterTypes(), icPlayer, player, null, inventory);
         Object result = target.invoke(null, args);
         return imageResultToBytes(result);
+    }
+
+    /** Перегрузка ровно с двумя параметрами: (first, OfflineICPlayer). */
+    private static Method exact(Class<?> cls, String name, Class<?> first) {
+        for (Method m : cls.getMethods()) {
+            Class<?>[] p = m.getParameterTypes();
+            if (m.getName().equals(name) && p.length == 2 && first.isAssignableFrom(p[0])
+                    && p[1].getName().endsWith("OfflineICPlayer")) return m;
+        }
+        return null;
     }
 
     private Object[] buildArgs(Class<?>[] params, Object icPlayer, Player player, ItemStack item, Inventory inv) {

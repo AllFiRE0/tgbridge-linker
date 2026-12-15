@@ -84,6 +84,8 @@ telegram-commands:
 
 # MC -> Telegram rendering/mentions
 interactive:
+  # true = писать в консоль, что нашлось в сообщениях MC->TG (для диагностики)
+  debug: false
   # Replace !@McName with @telegramusername (or linked name fallback) when forwarding MC->TG
   mention-tagging:
     enabled: true

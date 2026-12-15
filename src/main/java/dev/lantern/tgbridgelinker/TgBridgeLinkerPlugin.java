@@ -446,7 +446,7 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
     }
 
     private static String safeItemName(org.bukkit.inventory.ItemStack item) {
-        if (item.hasItemMeta() && item.getItemMeta().hasDisplayName()) return item.getItemMeta().getDisplayName();
+        if (item.hasItemMeta() && item.getItemMeta().hasDisplayName()) return ChatColor.stripColor(item.getItemMeta().getDisplayName());
         String n = item.getType().name().toLowerCase(Locale.ROOT).replace('_', ' ');
         if (n.isEmpty()) return "item";
         return Character.toUpperCase(n.charAt(0)) + n.substring(1);
@@ -705,6 +705,9 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
             String text = extractEventText(event);
             if (text == null) return;
             String original = text;
+            if (getConfig().getBoolean("interactive.debug", false)) {
+                getLogger().info("[debug] MC->TG chat=" + chatName + " text=" + text);
+            }
 
             if (getConfig().getBoolean("interactive.mention-tagging.enabled", true) && text.contains("!@")) {
                 String replaced = replaceMcMentionsForTelegram(text);
@@ -715,6 +718,9 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
                 PlaceholderProcessResult pr = processInteractivePlaceholders(event, text);
                 if (pr != null) {
                     text = pr.text();
+                    if (getConfig().getBoolean("interactive.debug", false)) {
+                        getLogger().info("[debug] placeholders found=" + (pr.renders() == null ? 0 : pr.renders().size()) + " newText=" + text);
+                    }
                     if (pr.hasRenderRequests() && telegramBotService != null && getConfig().getBoolean("interactive.render-placeholders.render-images", true)) {
                         schedulePlaceholderRenders(pr);
                     }
@@ -725,7 +731,7 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
                 setEventText(event, text);
             }
         } catch (Throwable t) {
-            getLogger().log(Level.FINE, "MC chat filter/mention/placeholder error: " + t.getMessage());
+            getLogger().log(Level.WARNING, "MC chat filter/mention/placeholder error: " + t, t);
         }
     }
 
@@ -820,26 +826,41 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
         return null;
     }
 
+    /**
+     * В tgbridge TgbridgeMcChatMessageEvent.message - это adventure Component, а не String.
+     * Раньше здесь был String.valueOf(component) (получался "TextComponentImpl{...}"), а setMessage(String)
+     * не существует, поэтому замены молча не применялись.
+     */
     private String extractEventText(Object event) {
-        for (String mName : new String[]{"getText", "getMessage", "getContent"}) {
-            try {
-                Method m = event.getClass().getMethod(mName);
-                Object v = m.invoke(event);
-                if (v != null) return String.valueOf(v);
-            } catch (Throwable ignored) {}
+        try {
+            Method getMessage = event.getClass().getMethod("getMessage");
+            Object v = getMessage.invoke(event);
+            if (v == null) return null;
+            if (v instanceof CharSequence) return v.toString();
+            Class<?> type = getMessage.getReturnType();
+            Class<?> serializer = Class.forName(type.getPackageName() + ".serializer.plain.PlainTextComponentSerializer",
+                    true, type.getClassLoader());
+            Object plain = serializer.getMethod("plainText").invoke(null);
+            for (Method m : serializer.getMethods()) {
+                if (m.getName().equals("serialize") && m.getParameterCount() == 1 && m.getParameterTypes()[0] == type) {
+                    return (String) m.invoke(plain, v);
+                }
+            }
+        } catch (Throwable t) {
+            getLogger().log(Level.WARNING, "Не удалось прочитать текст сообщения tgbridge: " + t);
         }
         return null;
     }
 
     private void setEventText(Object event, String text) {
-        for (String mName : new String[]{"setText", "setMessage", "setContent"}) {
-            try {
-                Method m = event.getClass().getMethod(mName, String.class);
-                m.invoke(event, text);
-                return;
-            } catch (Throwable ignored) {}
+        try {
+            Method getMessage = event.getClass().getMethod("getMessage");
+            Class<?> type = getMessage.getReturnType();
+            Object value = type == String.class ? text : type.getMethod("text", String.class).invoke(null, text);
+            event.getClass().getMethod("setMessage", type).invoke(event, value);
+        } catch (Throwable t) {
+            getLogger().log(Level.WARNING, "Не удалось записать текст сообщения tgbridge: " + t);
         }
-        // try component-like setMessage(Component) is not handled here (tgbridge uses strings in these events)
     }
 
     private record RenderRequest(String type, String playerName, UUID playerUuid) {}
@@ -903,7 +924,8 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
                         replacedAny = true;
                     }
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
+                getLogger().log(Level.WARNING, "InteractiveChat placeholders unavailable, using config keywords: " + t);
             }
         }
 
