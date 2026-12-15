@@ -7,7 +7,13 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.AsyncPlayerChatEvent;
 import org.bukkit.plugin.java.JavaPlugin;
+import dev.lantern.tgbridgelinker.interactive.InteractiveRenderService;
+import dev.lantern.tgbridgelinker.telegram.TelegramBotService;
 
 import java.io.File;
 import java.io.IOException;
@@ -22,7 +28,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 
-public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabCompleter {
+public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabCompleter, Listener {
 
     private final Map<String, PendingLink> pendingByCode = new ConcurrentHashMap<>();
     private final Map<Long, LinkRecord> linksByTgId = new ConcurrentHashMap<>();
@@ -39,15 +45,25 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
     private Consumer<Object> tgRawMessageConsumer;
     private Consumer<Object> reloadConsumer;
 
+    private InteractiveRenderService interactiveRenderService;
+    private TelegramBotService telegramBotService;
+
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        mergeConfigDefaults();
         loadLinks();
+        interactiveRenderService = new InteractiveRenderService(this);
         hookTgBridge();
+        startTelegramBot();
+        Bukkit.getPluginManager().registerEvents(this, this);
         // tgbridge may initialize later; retry a few times.
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             if (!eventHooked || !commandHooked) {
                 hookTgBridge();
+            }
+            if (interactiveRenderService != null && !interactiveRenderService.isIcdsrAddonPresent()) {
+                interactiveRenderService.detect();
             }
         }, 40L, 100L);
         if (getCommand("tg") != null) getCommand("tg").setTabCompleter(this);
@@ -57,7 +73,27 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
     @Override
     public void onDisable() {
         unregisterTgHooks();
+        if (telegramBotService != null) {
+            try { telegramBotService.shutdown(); } catch (Throwable ignored) {}
+            telegramBotService = null;
+        }
         saveLinks();
+    }
+
+
+    private void mergeConfigDefaults() {
+        try {
+            java.io.InputStream in = getResource("config.yml");
+            if (in == null) return;
+            try (java.io.InputStreamReader reader = new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8)) {
+                org.bukkit.configuration.file.YamlConfiguration def = org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(reader);
+                getConfig().setDefaults(def);
+                getConfig().options().copyDefaults(true);
+                saveConfig();
+            }
+        } catch (Throwable t) {
+            getLogger().log(Level.WARNING, "Failed to merge config defaults: " + t.getMessage(), t);
+        }
     }
 
     /* ------------------------- Commands ------------------------- */
@@ -115,9 +151,9 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
 
         // /tg ...
         if (args.length == 0) {
-            sender.sendMessage(colorize("&#1E6E87› &#8FD3E8Использование: &#4DB8D9/tg link&#8FD3E8, &#4DB8D9/tg status&#8FD3E8, &#4DB8D9/tg unlink"));
+            sender.sendMessage(colorize("&#1E6E87â€º &#8FD3E8Ð˜ÑÐ¿Ð¾Ð»ÑŒÐ·Ð¾Ð²Ð°Ð½Ð¸Ðµ: &#4DB8D9/tg link&#8FD3E8, &#4DB8D9/tg status&#8FD3E8, &#4DB8D9/tg unlink"));
             if (sender.hasPermission("tgbridgelinker.admin")) {
-                sender.sendMessage(colorize("&#1E6E87› &#8FD3E8Админ: &#4DB8D9/tg reload&#8FD3E8, &#4DB8D9/tg info <ник|tgId>&#8FD3E8, &#4DB8D9/tg unlink <ник|tgId>"));
+                sender.sendMessage(colorize("&#1E6E87â€º &#8FD3E8ÐÐ´Ð¼Ð¸Ð½: &#4DB8D9/tg reload&#8FD3E8, &#4DB8D9/tg info <Ð½Ð¸Ðº|tgId>&#8FD3E8, &#4DB8D9/tg unlink <Ð½Ð¸Ðº|tgId>"));
             }
             return true;
         }
@@ -135,13 +171,13 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
             case "reload" -> { return handleAdminReload(sender); }
             case "info" -> {
                 if (args.length < 2) {
-                    sender.sendMessage(colorize("&#1E6E87› &#8FD3E8Использование: &#4DB8D9/tg info <ник|tgId|uuid>"));
+                    sender.sendMessage(colorize("&#1E6E87â€º &#8FD3E8Ð˜ÑÐ¿Ð¾Ð»ÑŒÐ·Ð¾Ð²Ð°Ð½Ð¸Ðµ: &#4DB8D9/tg info <Ð½Ð¸Ðº|tgId|uuid>"));
                     return true;
                 }
                 return handleAdminInfo(sender, args[1]);
             }
             default -> {
-                sender.sendMessage(colorize("&#1E6E87› &#8FD3E8Неизвестная команда. Используй &#4DB8D9/tg link&#8FD3E8."));
+                sender.sendMessage(colorize("&#1E6E87â€º &#8FD3E8ÐÐµÐ¸Ð·Ð²ÐµÑÑ‚Ð½Ð°Ñ ÐºÐ¾Ð¼Ð°Ð½Ð´Ð°. Ð˜ÑÐ¿Ð¾Ð»ÑŒÐ·ÑƒÐ¹ &#4DB8D9/tg link&#8FD3E8."));
                 return true;
             }
         }
@@ -273,7 +309,7 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
         if (sub.equals("reload")) return handleAdminReload(sender);
         if (sub.equals("info") && args.length >= 2) return handleAdminInfo(sender, args[1]);
         if (sub.equals("unlink") && args.length >= 2) return handleAdminUnlink(sender, args[1]);
-        sender.sendMessage(colorize("&#1E6E87› &#8FD3E8Использование: &#4DB8D9/tg reload&#8FD3E8, &#4DB8D9/tg info <ник|tgId>&#8FD3E8, &#4DB8D9/tg unlink <ник|tgId>"));
+        sender.sendMessage(colorize("&#1E6E87â€º &#8FD3E8Ð˜ÑÐ¿Ð¾Ð»ÑŒÐ·Ð¾Ð²Ð°Ð½Ð¸Ðµ: &#4DB8D9/tg reload&#8FD3E8, &#4DB8D9/tg info <Ð½Ð¸Ðº|tgId>&#8FD3E8, &#4DB8D9/tg unlink <Ð½Ð¸Ðº|tgId>"));
         return true;
     }
 
@@ -326,6 +362,118 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
         commandHooked = false;
         reloadHooked = false;
     }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onMcChatRender(AsyncPlayerChatEvent event) {
+        // Rendering/placeholder handling is done in onMcChatMessage (tgbridge MC_CHAT_MESSAGE hook)
+        // to cover all configured channels/formats and avoid duplicate bot messages.
+    }
+    private boolean matchesAnyKeyword(String lowerMessage, java.util.List<String> keywords) {
+        if (keywords == null || keywords.isEmpty()) return false;
+        for (String k : keywords) {
+            if (k == null || k.isBlank()) continue;
+            if (lowerMessage.contains(k.toLowerCase(Locale.ROOT))) return true;
+        }
+        return false;
+    }
+
+    public record ChatTarget(long chatId, Integer threadId) {}
+
+    public java.util.List<ChatTarget> getRenderChatTargets() {
+        java.util.List<ChatTarget> targets = parseChatTargets("telegram-bot.render-chat-ids");
+        if (!targets.isEmpty()) return targets;
+        return parseChatTargets("telegram-bot.allowed-chat-ids");
+    }
+
+    private java.util.List<Long> getRenderChatIds() {
+        java.util.List<Long> out = new java.util.ArrayList<>();
+        for (ChatTarget t : getRenderChatTargets()) out.add(t.chatId());
+        return out;
+    }
+
+    public java.util.List<ChatTarget> parseChatTargets(String path) {
+        java.util.List<ChatTarget> out = new java.util.ArrayList<>();
+        java.util.List<?> raw = getConfig().getList(path);
+        if (raw != null) {
+            for (Object o : raw) {
+                ChatTarget t = parseChatTargetObject(o);
+                if (t != null) out.add(t);
+            }
+        }
+        if (!out.isEmpty()) return out;
+        // Backward compat: plain numeric list
+        for (Long id : getConfig().getLongList(path)) {
+            if (id != null) out.add(new ChatTarget(id, null));
+        }
+        return out;
+    }
+
+    private ChatTarget parseChatTargetObject(Object o) {
+        if (o == null) return null;
+        if (o instanceof Number n) return new ChatTarget(n.longValue(), null);
+        if (o instanceof String s) return parseChatTargetString(s);
+        if (o instanceof java.util.Map<?, ?> map) {
+            Object chatObj = map.containsKey("chat-id") ? map.get("chat-id") : map.get("chatId");
+            if (chatObj == null) chatObj = map.get("id");
+            if (chatObj == null) return null;
+            long chatId;
+            try { chatId = Long.parseLong(String.valueOf(chatObj).trim()); } catch (Exception e) { return null; }
+            Integer threadId = null;
+            Object threadObj = map.containsKey("thread-id") ? map.get("thread-id") : map.get("topic-id");
+            if (threadObj == null) threadObj = map.get("threadId");
+            if (threadObj == null) threadObj = map.get("topicId");
+            if (threadObj != null && !String.valueOf(threadObj).isBlank()) {
+                try { threadId = Integer.parseInt(String.valueOf(threadObj).trim()); } catch (Exception ignored) {}
+            }
+            return new ChatTarget(chatId, threadId);
+        }
+        return parseChatTargetString(String.valueOf(o));
+    }
+
+    private ChatTarget parseChatTargetString(String s) {
+        if (s == null) return null;
+        String v = s.trim();
+        if (v.isEmpty()) return null;
+        String[] parts = v.split("[:/#]", 2);
+        try {
+            long chatId = Long.parseLong(parts[0].trim());
+            Integer threadId = null;
+            if (parts.length > 1 && !parts[1].trim().isEmpty()) threadId = Integer.parseInt(parts[1].trim());
+            return new ChatTarget(chatId, threadId);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String safeItemName(org.bukkit.inventory.ItemStack item) {
+        if (item.hasItemMeta() && item.getItemMeta().hasDisplayName()) return item.getItemMeta().getDisplayName();
+        String n = item.getType().name().toLowerCase(Locale.ROOT).replace('_', ' ');
+        if (n.isEmpty()) return "item";
+        return Character.toUpperCase(n.charAt(0)) + n.substring(1);
+    }
+
+    private void startTelegramBot() {
+        if (!getConfig().getBoolean("telegram-bot.enabled", true)) {
+            getLogger().info("Telegram bot disabled in config.");
+            return;
+        }
+        String token = getConfig().getString("telegram-bot.token", "");
+        String username = getConfig().getString("telegram-bot.username", "");
+        if (token == null || token.isBlank()) {
+            // Do NOT auto-use tgbridge token: tgbridge already polls getUpdates on that bot and a second poller will conflict.
+            // Set a separate bot token for interactive commands/buttons, or disable telegram-bot.enabled.
+            getLogger().warning("telegram-bot.token is empty. Interactive Telegram commands/buttons are disabled (separate bot token required to avoid conflict with tgbridge polling). Link/mention forwarding still works.");
+            return;
+        }
+        try {
+            telegramBotService = new TelegramBotService(this, token.trim(), username);
+            telegramBotService.start();
+        } catch (Throwable t) {
+            telegramBotService = null;
+            getLogger().log(Level.WARNING, "Failed to start Telegram bot service: " + t.getMessage(), t);
+        }
+    }
+
 
     /* ------------------------- TG hook ------------------------- */
 
@@ -542,18 +690,42 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
             String chatName = chatNameObj == null ? null : String.valueOf(chatNameObj);
 
             java.util.List<String> allow = getConfig().getStringList("mc-chat-allowlist");
-            if (allow == null || allow.isEmpty()) return; // empty = allow all
-
-            boolean ok = false;
-            for (String a : allow) {
-                if (a != null && chatName != null && a.equalsIgnoreCase(chatName)) { ok = true; break; }
+            if (allow != null && !allow.isEmpty()) {
+                boolean ok = false;
+                for (String a : allow) {
+                    if (a != null && chatName != null && a.equalsIgnoreCase(chatName)) { ok = true; break; }
+                }
+                if (!ok) {
+                    Method setCancelled = event.getClass().getMethod("setCancelled", boolean.class);
+                    setCancelled.invoke(event, true);
+                    return;
+                }
             }
-            if (!ok) {
-                Method setCancelled = event.getClass().getMethod("setCancelled", boolean.class);
-                setCancelled.invoke(event, true);
+
+            String text = extractEventText(event);
+            if (text == null) return;
+            String original = text;
+
+            if (getConfig().getBoolean("interactive.mention-tagging.enabled", true) && text.contains("!@")) {
+                String replaced = replaceMcMentionsForTelegram(text);
+                if (replaced != null) text = replaced;
+            }
+
+            if (getConfig().getBoolean("interactive.render-placeholders.enabled", true)) {
+                PlaceholderProcessResult pr = processInteractivePlaceholders(event, text);
+                if (pr != null) {
+                    text = pr.text();
+                    if (pr.hasRenderRequests() && telegramBotService != null && getConfig().getBoolean("interactive.render-placeholders.render-images", true)) {
+                        schedulePlaceholderRenders(pr);
+                    }
+                }
+            }
+
+            if (!text.equals(original)) {
+                setEventText(event, text);
             }
         } catch (Throwable t) {
-            getLogger().log(Level.FINE, "MC chat filter error: " + t.getMessage());
+            getLogger().log(Level.FINE, "MC chat filter/mention/placeholder error: " + t.getMessage());
         }
     }
 
@@ -571,7 +743,7 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
             if (lower.startsWith("/link")) {
                 String[] parts = text.split("\\s+", 2);
                 if (parts.length < 2) {
-                    replyToTelegram(tgMessage, "Использование: /link КОД (код можно получить в игре: /tglink)");
+                    replyToTelegram(tgMessage, "Ð˜ÑÐ¿Ð¾Ð»ÑŒÐ·Ð¾Ð²Ð°Ð½Ð¸Ðµ: /link ÐšÐžÐ” (ÐºÐ¾Ð´ Ð¼Ð¾Ð¶Ð½Ð¾ Ð¿Ð¾Ð»ÑƒÑ‡Ð¸Ñ‚ÑŒ Ð² Ð¸Ð³Ñ€Ðµ: /tglink)");
                     return;
                 }
                 code = parts[1].trim().toUpperCase(Locale.ROOT);
@@ -620,7 +792,7 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
             Bukkit.getScheduler().runTask(this, () -> {
                 Player online = Bukkit.getPlayer(pending.uuid);
                 if (online != null && online.isOnline()) {
-                    online.sendMessage(colorize("&#1E6E87› &#8FD3E8Telegram привязан: &#4DB8D9" + tgNameFinal + " &#1E6E87(id " + tgId + ")"));
+                    online.sendMessage(colorize("&#1E6E87â€º &#8FD3E8Telegram Ð¿Ñ€Ð¸Ð²ÑÐ·Ð°Ð½: &#4DB8D9" + tgNameFinal + " &#1E6E87(id " + tgId + ")"));
                 }
             });
             getLogger().info("Linked TG " + tgId + " (" + tgName + ") to MC " + pending.playerName + " (" + pending.uuid + ")");
@@ -648,23 +820,314 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
         return null;
     }
 
+    private String extractEventText(Object event) {
+        for (String mName : new String[]{"getText", "getMessage", "getContent"}) {
+            try {
+                Method m = event.getClass().getMethod(mName);
+                Object v = m.invoke(event);
+                if (v != null) return String.valueOf(v);
+            } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
+    private void setEventText(Object event, String text) {
+        for (String mName : new String[]{"setText", "setMessage", "setContent"}) {
+            try {
+                Method m = event.getClass().getMethod(mName, String.class);
+                m.invoke(event, text);
+                return;
+            } catch (Throwable ignored) {}
+        }
+        // try component-like setMessage(Component) is not handled here (tgbridge uses strings in these events)
+    }
+
+    private record RenderRequest(String type, String playerName, UUID playerUuid) {}
+    private record PlaceholderProcessResult(String text, java.util.List<RenderRequest> renders) {
+        boolean hasRenderRequests() { return renders != null && !renders.isEmpty(); }
+    }
+
+    private PlaceholderProcessResult processInteractivePlaceholders(Object event, String text) {
+        if (text == null || text.isBlank()) return new PlaceholderProcessResult(text, java.util.Collections.emptyList());
+        String out = text;
+        java.util.List<RenderRequest> renders = new java.util.ArrayList<>();
+        UUID senderUuid = extractEventSenderUuid(event);
+        String senderName = extractEventSenderName(event);
+        Player sender = senderUuid != null ? Bukkit.getPlayer(senderUuid) : (senderName != null ? Bukkit.getPlayerExact(senderName) : null);
+        if (senderName == null && sender != null) senderName = sender.getName();
+
+        boolean useIc = getConfig().getBoolean("interactive.render-placeholders.use-interactivechat-placeholders", true);
+        boolean replacedAny = false;
+
+        if (useIc) {
+            try {
+                Class<?> icClass = Class.forName("com.loohp.interactivechat.InteractiveChat");
+                Object itemPh = icClass.getField("itemPlaceholder").get(null);
+                Object invPh = icClass.getField("invPlaceholder").get(null);
+                Object enderPh = icClass.getField("enderPlaceholder").get(null);
+
+                java.util.regex.Pattern itemPat = extractPlaceholderPattern(itemPh);
+                java.util.regex.Pattern invPat = extractPlaceholderPattern(invPh);
+                java.util.regex.Pattern enderPat = extractPlaceholderPattern(enderPh);
+
+                if (itemPat != null && itemPat.matcher(out).find()) {
+                    renders.add(new RenderRequest("item", senderName, sender != null ? sender.getUniqueId() : senderUuid));
+                    if (getConfig().getBoolean("interactive.render-placeholders.replace-in-text", true)) out = itemPat.matcher(out).replaceAll("[item]");
+                    replacedAny = true;
+                }
+                if (invPat != null && invPat.matcher(out).find()) {
+                    renders.add(new RenderRequest("inv", senderName, sender != null ? sender.getUniqueId() : senderUuid));
+                    if (getConfig().getBoolean("interactive.render-placeholders.replace-in-text", true)) out = invPat.matcher(out).replaceAll("[inv]");
+                    replacedAny = true;
+                }
+                if (enderPat != null && enderPat.matcher(out).find()) {
+                    renders.add(new RenderRequest("ender", senderName, sender != null ? sender.getUniqueId() : senderUuid));
+                    if (getConfig().getBoolean("interactive.render-placeholders.replace-in-text", true)) out = enderPat.matcher(out).replaceAll("[ender]");
+                    replacedAny = true;
+                }
+
+                Object mapObj = icClass.getField("placeholderList").get(null);
+                if (mapObj instanceof java.util.Map<?, ?> map) {
+                    for (Object v : map.values()) {
+                        if (v == null || v == itemPh || v == invPh || v == enderPh) continue;
+                        java.util.regex.Pattern p = extractPlaceholderPattern(v);
+                        if (p == null) continue;
+                        java.util.regex.Matcher m = p.matcher(out);
+                        if (!m.find()) continue;
+                        if (getConfig().getBoolean("interactive.render-placeholders.replace-in-text", true)) {
+                            String matched = m.group();
+                            String replacement = extractCustomPlaceholderReplacement(v, matched);
+                            if (replacement == null) replacement = matched;
+                            out = p.matcher(out).replaceAll(java.util.regex.Matcher.quoteReplacement(replacement));
+                        }
+                        replacedAny = true;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        if (!replacedAny) {
+            boolean replaceText = getConfig().getBoolean("interactive.render-placeholders.replace-in-text", true);
+            if (matchesAnyKeyword(out.toLowerCase(Locale.ROOT), getConfig().getStringList("interactive.render-placeholders.item-keywords"))) {
+                renders.add(new RenderRequest("item", senderName, sender != null ? sender.getUniqueId() : senderUuid));
+                if (replaceText) out = replaceKeywords(out, getConfig().getStringList("interactive.render-placeholders.item-keywords"), "[item]");
+            } else if (matchesAnyKeyword(out.toLowerCase(Locale.ROOT), getConfig().getStringList("interactive.render-placeholders.inv-keywords"))) {
+                renders.add(new RenderRequest("inv", senderName, sender != null ? sender.getUniqueId() : senderUuid));
+                if (replaceText) out = replaceKeywords(out, getConfig().getStringList("interactive.render-placeholders.inv-keywords"), "[inv]");
+            } else if (matchesAnyKeyword(out.toLowerCase(Locale.ROOT), getConfig().getStringList("interactive.render-placeholders.ender-keywords"))) {
+                renders.add(new RenderRequest("ender", senderName, sender != null ? sender.getUniqueId() : senderUuid));
+                if (replaceText) out = replaceKeywords(out, getConfig().getStringList("interactive.render-placeholders.ender-keywords"), "[ender]");
+            }
+        }
+
+        if (!getConfig().getBoolean("interactive.render-placeholders.replace-in-text", true)) {
+            return new PlaceholderProcessResult(text, renders);
+        }
+        return new PlaceholderProcessResult(out, renders);
+    }
+
+    private java.util.regex.Pattern extractPlaceholderPattern(Object placeholder) {
+        if (placeholder == null) return null;
+        try {
+            Method m = placeholder.getClass().getMethod("getKeyword");
+            Object r = m.invoke(placeholder);
+            if (r instanceof java.util.regex.Pattern p) return p;
+        } catch (Throwable ignored) {}
+        try {
+            Method m = placeholder.getClass().getMethod("getRawKeyword");
+            Object r = m.invoke(placeholder);
+            if (r instanceof java.util.regex.Pattern p) return p;
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private String extractCustomPlaceholderReplacement(Object placeholder, String matched) {
+        try {
+            Method getReplace = placeholder.getClass().getMethod("getReplace");
+            Object repl = getReplace.invoke(placeholder);
+            if (repl != null) {
+                Method isEnabled = repl.getClass().getMethod("isEnabled");
+                Object en = isEnabled.invoke(repl);
+                if (en instanceof Boolean b && b) {
+                    Method getReplaceText = repl.getClass().getMethod("getReplaceText");
+                    Object txt = getReplaceText.invoke(repl);
+                    if (txt != null) {
+                        String s = String.valueOf(txt);
+                        if (!s.isBlank()) return s.replace("%s", matched);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        try {
+            Method getName = placeholder.getClass().getMethod("getName");
+            Object name = getName.invoke(placeholder);
+            if (name != null && !String.valueOf(name).isBlank()) return "[" + name + "]";
+        } catch (Throwable ignored) {}
+        return matched;
+    }
+
+    private void schedulePlaceholderRenders(PlaceholderProcessResult pr) {
+        if (telegramBotService == null || pr == null || !pr.hasRenderRequests()) return;
+        java.util.List<ChatTarget> chats = getRenderChatTargets();
+        if (chats.isEmpty()) {
+            getLogger().warning("Interactive placeholder detected, but telegram-bot.render-chat-ids/allowed-chat-ids is empty; cannot send render.");
+            return;
+        }
+        for (RenderRequest req : pr.renders()) {
+            Bukkit.getScheduler().runTask(this, () -> {
+                try {
+                    Player player = req.playerUuid() != null ? Bukkit.getPlayer(req.playerUuid()) : null;
+                    if (player == null && req.playerName() != null) player = Bukkit.getPlayerExact(req.playerName());
+                    if (player == null) {
+                        getLogger().warning("Cannot render " + req.type() + " placeholder: sender player not resolved (name=" + req.playerName() + ", uuid=" + req.playerUuid() + ")");
+                        return;
+                    }
+                    if (interactiveRenderService == null) {
+                        getLogger().warning("Cannot render " + req.type() + " placeholder: InteractiveRenderService is not initialized.");
+                        return;
+                    }
+                    byte[] png;
+                    String caption;
+                    switch (req.type()) {
+                        case "item" -> {
+                            org.bukkit.inventory.ItemStack hand = player.getInventory().getItemInMainHand();
+                            if (hand == null || hand.getType().isAir()) {
+                                getLogger().warning("Cannot render [item]: player hand is empty (" + player.getName() + ")");
+                                return;
+                            }
+                            png = interactiveRenderService.renderItem(player, hand);
+                            caption = "[item] " + safeItemName(hand) + " x" + hand.getAmount() + "\nPlayer: " + player.getName();
+                        }
+                        case "inv" -> {
+                            png = interactiveRenderService.renderInventory(player, player.getInventory(), false);
+                            caption = "[inv] " + player.getName();
+                        }
+                        case "ender" -> {
+                            png = interactiveRenderService.renderInventory(player, player.getEnderChest(), true);
+                            caption = "[ender] " + player.getName();
+                        }
+                        default -> { return; }
+                    }
+                    if (png == null) {
+                        getLogger().warning("Render returned null for " + req.type() + " (InteractiveChatDiscordSrvAddon renderer unavailable or failed). Sending text fallback.");
+                        for (ChatTarget chat : chats) {
+                            telegramBotService.sendAutoDelete(chat.chatId(), chat.threadId(), TelegramBotService.escapeHtml(caption) + "\n<i>(Image render unavailable)</i>");
+                        }
+                        return;
+                    }
+                    for (ChatTarget chat : chats) {
+                        telegramBotService.sendPhotoAutoDelete(chat.chatId(), chat.threadId(), png, TelegramBotService.escapeHtml(caption), null);
+                    }
+                } catch (Throwable t) {
+                    getLogger().log(Level.WARNING, "Render dispatch failed: " + t.getMessage(), t);
+                }
+            });
+        }
+    }
+
+    private String replaceKeywords(String text, java.util.List<String> keywords, String replacement) {
+        if (text == null || keywords == null || keywords.isEmpty()) return text;
+        String out = text;
+        for (String k : keywords) {
+            if (k == null || k.isBlank()) continue;
+            out = out.replace(k, replacement);
+            out = out.replace(k.toLowerCase(Locale.ROOT), replacement);
+            out = out.replace(k.toUpperCase(Locale.ROOT), replacement);
+        }
+        return out;
+    }
+
+    private UUID extractEventSenderUuid(Object event) {
+        for (String mName : new String[]{"getSenderUuid", "getUuid", "getPlayerUuid"}) {
+            try {
+                Method m = event.getClass().getMethod(mName);
+                Object v = m.invoke(event);
+                if (v instanceof UUID u) return u;
+                if (v instanceof String s) return UUID.fromString(s);
+            } catch (Throwable ignored) {}
+        }
+        try {
+            Method getSender = event.getClass().getMethod("getSender");
+            Object sender = getSender.invoke(event);
+            if (sender != null) {
+                for (String mName : new String[]{"getUniqueId", "getUuid", "uuid"}) {
+                    try {
+                        Method m = sender.getClass().getMethod(mName);
+                        Object v = m.invoke(sender);
+                        if (v instanceof UUID u) return u;
+                    } catch (Throwable ignored) {}
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private String extractEventSenderName(Object event) {
+        for (String mName : new String[]{"getSenderName", "getUsername", "getPlayerName", "getName"}) {
+            try {
+                Method m = event.getClass().getMethod(mName);
+                Object v = m.invoke(event);
+                if (v instanceof String s && !s.isBlank()) return s;
+            } catch (Throwable ignored) {}
+        }
+        try {
+            Method getSender = event.getClass().getMethod("getSender");
+            Object sender = getSender.invoke(event);
+            if (sender != null) {
+                for (String mName : new String[]{"getName", "getDisplayName", "getUsername"}) {
+                    try {
+                        Method m = sender.getClass().getMethod(mName);
+                        Object v = m.invoke(sender);
+                        if (v instanceof String s && !s.isBlank()) return s;
+                    } catch (Throwable ignored) {}
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+    private String replaceMcMentionsForTelegram(String text) {
+        if (text == null || text.isEmpty()) return text;
+        // replace !@Name tokens
+        java.util.regex.Pattern p = java.util.regex.Pattern.compile("!@([A-Za-z0-9_]{3,16})");
+        java.util.regex.Matcher m = p.matcher(text);
+        StringBuffer sb = new StringBuffer();
+        boolean changed = false;
+        while (m.find()) {
+            String mcName = m.group(1);
+            LinkRecord rec = findRecord(mcName);
+            String repl;
+            if (rec != null && rec.tgName() != null && rec.tgName().startsWith("@")) {
+                repl = rec.tgName();
+                changed = true;
+            } else {
+                // keep plain name but strip !@
+                repl = getConfig().getBoolean("interactive.mention-tagging.fallback-to-name", true) ? mcName : m.group(0);
+                if (!repl.equals(m.group(0))) changed = true;
+            }
+            m.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(repl));
+        }
+        m.appendTail(sb);
+        return changed ? sb.toString() : text;
+    }
+
     private String detectMediaPlaceholder(Object tgMessage) {
         try {
-            if (invokeNoArg(tgMessage, "getPhoto") != null) return "[Фото]";
-            if (invokeNoArg(tgMessage, "getVideo") != null) return "[Видео]";
-            if (invokeNoArg(tgMessage, "getVideoNote") != null) return "[Кружок]";
-            if (invokeNoArg(tgMessage, "getVoice") != null) return "[Голосовое]";
-            if (invokeNoArg(tgMessage, "getAudio") != null) return "[Аудио]";
-            if (invokeNoArg(tgMessage, "getDocument") != null) return "[Файл]";
-            if (invokeNoArg(tgMessage, "getSticker") != null) return "[Стикер]";
+            if (invokeNoArg(tgMessage, "getPhoto") != null) return "[Ð¤Ð¾Ñ‚Ð¾]";
+            if (invokeNoArg(tgMessage, "getVideo") != null) return "[Ð’Ð¸Ð´ÐµÐ¾]";
+            if (invokeNoArg(tgMessage, "getVideoNote") != null) return "[ÐšÑ€ÑƒÐ¶Ð¾Ðº]";
+            if (invokeNoArg(tgMessage, "getVoice") != null) return "[Ð“Ð¾Ð»Ð¾ÑÐ¾Ð²Ð¾Ðµ]";
+            if (invokeNoArg(tgMessage, "getAudio") != null) return "[ÐÑƒÐ´Ð¸Ð¾]";
+            if (invokeNoArg(tgMessage, "getDocument") != null) return "[Ð¤Ð°Ð¹Ð»]";
+            if (invokeNoArg(tgMessage, "getSticker") != null) return "[Ð¡Ñ‚Ð¸ÐºÐµÑ€]";
             if (invokeNoArg(tgMessage, "getAnimation") != null) return "[GIF]";
             Object poll = invokeNoArg(tgMessage, "getPoll");
             if (poll != null) {
                 try {
                     Object q = poll.getClass().getMethod("getQuestion").invoke(poll);
-                    if (q != null && !String.valueOf(q).isBlank()) return "[Опрос: " + q + "]";
+                    if (q != null && !String.valueOf(q).isBlank()) return "[ÐžÐ¿Ñ€Ð¾Ñ: " + q + "]";
                 } catch (Throwable ignored) {}
-                return "[Опрос]";
+                return "[ÐžÐ¿Ñ€Ð¾Ñ]";
             }
         } catch (Throwable ignored) {}
         return null;
@@ -689,7 +1152,7 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
         String mcText = (replyPrefixMc == null || replyPrefixMc.isBlank()) ? text : (replyPrefixMc + " " + text);
         String dcText = (replyPrefixDiscord == null || replyPrefixDiscord.isBlank()) ? text : (replyPrefixDiscord + "\n" + text);
 
-        String mcFormat = getConfig().getString("minecraft-format", "&#4DB8D9%mc_name% &#1E6E87› &#8FD3E8%text%");
+        String mcFormat = getConfig().getString("minecraft-format", "&#4DB8D9%mc_name% &#1E6E87â€º &#8FD3E8%text%");
         String mcMsg = colorize(mcFormat
                 .replace("%mc_name%", mcName)
                 .replace("%text%", mcText)
@@ -716,7 +1179,7 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
             String avatar = getConfig().getString("discord-avatar-url", "https://mc-heads.net/avatar/%uuid%/128.png")
                     .replace("%uuid%", uuid)
                     .replace("%name%", mcName);
-            String content = getConfig().getString("discord-message-format", "%text%\n-# из Telegram")
+            String content = getConfig().getString("discord-message-format", "%text%\n-# Ð¸Ð· Telegram")
                     .replace("%mc_name%", mcName)
                     .replace("%text%", dcText)
                     .replace("%tg_name%", tgNameFinal)
@@ -759,14 +1222,14 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
 
             Method getSenderName = reply.getClass().getMethod("getSenderName");
             String sender = String.valueOf(getSenderName.invoke(reply));
-            if (sender == null || sender.isBlank() || "null".equals(sender)) sender = "сообщение";
+            if (sender == null || sender.isBlank() || "null".equals(sender)) sender = "ÑÐ¾Ð¾Ð±Ñ‰ÐµÐ½Ð¸Ðµ";
             sender = sender.replace("\n", " ").trim();
 
-            // If replying to a bridged bot message (e.g. "Player › text"), show the original player name.
+            // If replying to a bridged bot message (e.g. "Player â€º text"), show the original player name.
             String replyText = extractEffectiveText(reply);
             if (replyText != null) {
                 String rt = replyText.replace("\n", " ").trim();
-                int sep = rt.indexOf(" › ");
+                int sep = rt.indexOf(" â€º ");
                 if (sep > 0 && sep <= 48) {
                     String maybeName = rt.substring(0, sep).trim();
                     // avoid false positives on long/freeform text
@@ -777,9 +1240,9 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
             }
 
             if (forDiscord) {
-                return "> ↩ **" + sender + "**";
+                return "> â†© **" + sender + "**";
             }
-            return "&#1E6E87↩ &#4DB8D9" + sender + "&#1E6E87: &#8FD3E8";
+            return "&#1E6E87â†© &#4DB8D9" + sender + "&#1E6E87: &#8FD3E8";
         } catch (Throwable ignored) {}
         return null;
     }
@@ -1027,6 +1490,35 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
         return String.valueOf(System.currentTimeMillis() % 1000000);
     }
 
+    public UUID getLinkedMinecraftUuid(long tgId) {
+        LinkRecord rec = linksByTgId.get(tgId);
+        return rec == null ? null : rec.uuid();
+    }
+
+    public String getLinkedMinecraftName(long tgId) {
+        LinkRecord rec = linksByTgId.get(tgId);
+        return rec == null ? null : rec.lastKnownName();
+    }
+
+    public LinkRecord getLinkByTgId(long tgId) {
+        return linksByTgId.get(tgId);
+    }
+
+    public InteractiveRenderService getInteractiveRenderService() {
+        return interactiveRenderService;
+    }
+
+    public String msgPlain(String key) {
+        String raw = getConfig().getString("messages." + key, key);
+        return raw;
+    }
+
+    public boolean cfgBool(String path, boolean def) {
+        if (getConfig().isBoolean(path)) return getConfig().getBoolean(path, def);
+        if (getConfig().isConfigurationSection(path)) return getConfig().getBoolean(path + ".enabled", def);
+        return getConfig().getBoolean(path, def);
+    }
+
     private LinkRecord findRecord(String target) {
         // tgId
         try {
@@ -1065,9 +1557,9 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
         StringBuffer sb = new StringBuffer();
         while (m.find()) {
             String hex = m.group(1);
-            StringBuilder rep = new StringBuilder("§x");
-            for (char c : hex.toCharArray()) rep.append('§').append(c);
-            m.appendReplacement(sb, rep.toString());
+            StringBuilder rep = new StringBuilder(); rep.append(ChatColor.COLOR_CHAR).append('x');
+            for (char c : hex.toCharArray()) rep.append(ChatColor.COLOR_CHAR).append(c);
+            m.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(rep.toString()));
         }
         m.appendTail(sb);
         return ChatColor.translateAlternateColorCodes('&', sb.toString());
@@ -1080,3 +1572,10 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
     private record PendingLink(UUID uuid, String playerName, long expiresAtEpochSeconds) {}
     private record LinkRecord(long tgId, String tgName, UUID uuid, String lastKnownName, long linkedAt) {}
 }
+
+
+
+
+
+
+
