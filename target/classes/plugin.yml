@@ -1,0 +1,28 @@
+﻿name: TgBridgeLinker
+main: dev.lantern.tgbridgelinker.TgBridgeLinkerPlugin
+version: 2.0.0
+api-version: '1.19'
+author: lantern
+depend:
+  - tgbridge
+softdepend:
+  - InteractiveChat
+  - InteractiveChatDiscordSrvAddon
+  - PlaceholderAPI
+  - Vault
+description: Telegram<->Minecraft linker with InteractiveChat-style Telegram rendering/commands.
+commands:
+  tg:
+    description: Telegram link commands.
+    usage: /tg <link|status|unlink|reload|info>
+    aliases: [tglink, tglinkadmin]
+permissions:
+  tgbridgelinker.use:
+    description: Use /tg link/status/unlink
+    default: true
+  tgbridgelinker.admin:
+    description: Manage Telegram links
+    default: op
+  tgbridgelinker.telegram.commands:
+    description: Use Telegram bot commands (/playerinfo, /inv, /ender, /item)
+    default: true
