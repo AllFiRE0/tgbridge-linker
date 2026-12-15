@@ -18,11 +18,10 @@ forward-as-linked-mc: true
 
 # Minecraft chat format for forwarded TG messages (when forward-as-linked-mc is enabled).
 # Placeholders: %mc_name%, %text%, %tg_name%, %tg_id%
-minecraft-format: "&#4DB8D9%mc_name% &#1E6E87› &#8FD3E8%text%"
+minecraft-format: "&#4DB8D9%mc_name% &#1E6E87► &#8FD3E8%text%"
 
 # Also send to Discord as a webhook using the linked MC identity.
 # If empty, Discord forwarding is skipped (you can rely on DiscordSRV picking up MC chat instead).
-# Recommended: put a Discord webhook URL for the same channel as your bridge.
 discord-webhook-url: ""
 
 # Avatar URL for Discord webhook. Placeholders: %uuid%, %name%
@@ -31,20 +30,101 @@ discord-avatar-url: "https://mc-heads.net/avatar/%uuid%/128.png"
 # Discord message content. Placeholders: %mc_name%, %text%, %tg_name%, %tg_id%
 discord-message-format: "%text%\n-# из Telegram"
 
+# Telegram bot (used for InteractiveChat-style commands/buttons).
+# IMPORTANT: use a SEPARATE bot token (not tgbridge bot token) to avoid getUpdates polling conflict.
+# Add this bot to the same Telegram chat. It only handles commands/callbacks and optional image renders.
+telegram-bot:
+  enabled: true
+  # Separate bot token for this addon (required for /playerinfo /inv /ender /item and image renders).
+  token: ""
+  # Bot username (without @). Optional; used for /command@bot parsing.
+  username: ""
+  # Allowed chat ids/topics for commands/callbacks (empty = allow all chats where bot is present)
+  # Formats supported per entry:
+  # - -1005753283162                      (whole chat)
+  # - "-1005753283162:3"                  (chat + topic/thread id)
+  # - { chat-id: -1005753283162, thread-id: 3 }
+  allowed-chat-ids: []
+  # Where to send MC->TG rendered images ([item]/[inv]/[ender]) when interception is enabled.
+  # Same formats as allowed-chat-ids. If empty, uses allowed-chat-ids.
+  # If both are empty, image rendering from MC chat is skipped.
+  render-chat-ids: []
+  # Auto-delete bot command/menu/render messages after N seconds (0 = disable)
+  auto-delete-seconds: 60
+  # Also delete the user's command message when possible
+  delete-user-command: true
+  # Show interactive buttons for inv/ender item selection
+  interactive-buttons: true
+
+# InteractiveChat-style Telegram commands (mirrors ICDiscordSRVAddon command concepts)
+telegram-commands:
+  enabled: true
+  # Permission mode: "linked" (must be linked) or "open"
+  access: linked
+  # Telegram user IDs allowed to use admin-only features / view others (empty = none)
+  admin-ids: []
+  playerinfo:
+    enabled: true
+    allow-others: true
+  playerlist:
+    enabled: true
+    # Delete playerlist message automatically (uses telegram-bot.auto-delete-seconds)
+    auto-delete: true
+  inv:
+    enabled: true
+    allow-others: true
+  ender:
+    enabled: true
+    allow-others: true
+  item:
+    enabled: true
+    allow-others: true
+  # Use InteractiveChatDiscordSrvAddon renderers when available (recommended)
+  prefer-icdiscordsrv-addon-rendering: true
+
+# MC -> Telegram rendering/mentions
+interactive:
+  # Replace !@McName with @telegramusername (or linked name fallback) when forwarding MC->TG
+  mention-tagging:
+    enabled: true
+    # Regex trigger prefix in MC chat; default handles !@Name
+    prefix: "!@"
+    # When not linked, keep original name (without prefix marker)
+    fallback-to-name: true
+  # Process InteractiveChat placeholders/keywords in MC->TG messages.
+  # Uses InteractiveChat config for [item]/[inv]/[ender] and custom placeholders when InteractiveChat is installed.
+  render-placeholders:
+    enabled: true
+    # Parse/use InteractiveChat placeholder keywords (item/inv/ender + custom placeholders)
+    use-interactivechat-placeholders: true
+    # Also detect these manual keywords as fallback when InteractiveChat is not installed
+    item-keywords: ["[item]", "[i]"]
+    inv-keywords: ["[inv]", "[inventory]"]
+    ender-keywords: ["[ender]", "[enderchest]"]
+    # Send rendered image(s) to Telegram via addon bot when [item]/[inv]/[ender] is detected
+    render-images: true
+    # Also keep the original MC chat message in Minecraft (true) or cancel it (false)
+    keep-original-mc-message: true
+    # Replace placeholder keywords in forwarded Telegram text with readable labels
+    replace-in-text: true
+
 messages:
-  only-player: "&#1E6E87› &#8FD3E8Эту команду может использовать только игрок."
-  code-created: "&#1E6E87› &#8FD3E8Код привязки: &#4DB8D9%code%&#8FD3E8. Отправь боту в Telegram: &#4DB8D9/link %code% &#1E6E87(код действует %minutes% мин.)"
-  already-linked: "&#1E6E87› &#8FD3E8Этот аккаунт уже привязан к Telegram &#4DB8D9%tg_name% &#1E6E87(%tg_id%)&#8FD3E8. Сначала &#4DB8D9/tg link unlink&#8FD3E8."
-  status-linked: "&#1E6E87› &#8FD3E8Привязан к Telegram: &#4DB8D9%tg_name% &#1E6E87(%tg_id%)&#8FD3E8."
-  status-not-linked: "&#1E6E87› &#8FD3E8Telegram не привязан. Используй &#4DB8D9/tg link&#8FD3E8."
-  unlinked: "&#1E6E87› &#8FD3E8Привязка Telegram удалена."
-  not-linked: "&#1E6E87› &#8FD3E8У тебя нет привязки Telegram."
-  reload: "&#1E6E87› &#8FD3E8TgBridgeLinker перезагружен."
-  no-permission: "&#1E6E87› &#8FD3E8Недостаточно прав."
-  admin-unlinked: "&#1E6E87› &#8FD3E8Привязка удалена: &#4DB8D9%target%&#8FD3E8."
-  admin-not-found: "&#1E6E87› &#8FD3E8Привязка не найдена: &#4DB8D9%target%&#8FD3E8."
-  admin-info: "&#1E6E87› &#4DB8D9%target% &#1E6E87-> &#8FD3E8tgId=&#4DB8D9%tg_id%&#8FD3E8, tgName=&#4DB8D9%tg_name%&#8FD3E8, uuid=&#4DB8D9%uuid%&#8FD3E8, name=&#4DB8D9%name%"
+  only-player: "&#1E6E87► &#8FD3E8Эту команду можно использовать только игроку."
+  code-created: "&#1E6E87► &#8FD3E8Код привязки: &#4DB8D9%code%&#8FD3E8. Отправь в Telegram: &#4DB8D9/link %code% &#1E6E87(код действует %minutes% мин.)"
+  already-linked: "&#1E6E87► &#8FD3E8Этот аккаунт уже привязан к Telegram &#4DB8D9%tg_name% &#1E6E87(%tg_id%)&#8FD3E8. Сначала &#4DB8D9/tg unlink&#8FD3E8."
+  status-linked: "&#1E6E87► &#8FD3E8Привязан к Telegram: &#4DB8D9%tg_name% &#1E6E87(%tg_id%)&#8FD3E8."
+  status-not-linked: "&#1E6E87► &#8FD3E8Telegram не привязан. Используй &#4DB8D9/tg link&#8FD3E8."
+  unlinked: "&#1E6E87► &#8FD3E8Привязка Telegram удалена."
+  not-linked: "&#1E6E87► &#8FD3E8У тебя нет привязки Telegram."
+  reload: "&#1E6E87► &#8FD3E8TgBridgeLinker перезагружен."
+  no-permission: "&#1E6E87► &#8FD3E8Недостаточно прав."
+  admin-unlinked: "&#1E6E87► &#8FD3E8Привязка удалена: &#4DB8D9%target%&#8FD3E8."
+  admin-not-found: "&#1E6E87► &#8FD3E8Привязка не найдена: &#4DB8D9%target%&#8FD3E8."
+  admin-info: "&#1E6E87► &#4DB8D9%target% &#1E6E87-> &#8FD3E8tgId=&#4DB8D9%tg_id%&#8FD3E8, tgName=&#4DB8D9%tg_name%&#8FD3E8, uuid=&#4DB8D9%uuid%&#8FD3E8, name=&#4DB8D9%name%"
   tg-link-success: "✅ Minecraft-аккаунт %mc_name% привязан к этому Telegram."
   tg-link-invalid: "❌ Код не найден или истёк. Получи новый в игре: /tg link."
   tg-link-already: "ℹ️ Этот Telegram уже привязан к Minecraft-аккаунту %mc_name%."
   tg-not-linked: "Чтобы писать в игровой чат из Telegram, сначала привяжи аккаунт: в игре напиши /tg link, затем отправь сюда /link КОД."
+  tg-cmd-not-linked: "❌ Этот Telegram не привязан к Minecraft-аккаунту. Используй /link КОД (код из игры: /tg link)."
+  tg-cmd-player-not-found: "❌ Игрок не найден или не онлайн."
+  tg-cmd-disabled: "❌ Эта команда отключена."
