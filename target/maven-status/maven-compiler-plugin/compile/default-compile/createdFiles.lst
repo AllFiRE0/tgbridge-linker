@@ -1,9 +1,14 @@
-dev\lantern\tgbridgelinker\telegram\TelegramBotService$MenuSession.class
+dev\lantern\tgbridgelinker\telegram\MenuService$State.class
+dev\lantern\tgbridgelinker\telegram\PlayerCommands.class
 dev\lantern\tgbridgelinker\interactive\InteractiveRenderService.class
 dev\lantern\tgbridgelinker\TgBridgeLinkerPlugin$ChatTarget.class
 dev\lantern\tgbridgelinker\TgBridgeLinkerPlugin$RenderRequest.class
-dev\lantern\tgbridgelinker\telegram\TelegramBotService.class
 dev\lantern\tgbridgelinker\TgBridgeLinkerPlugin$PendingLink.class
 dev\lantern\tgbridgelinker\TgBridgeLinkerPlugin.class
+dev\lantern\tgbridgelinker\telegram\MenuService$Session.class
+dev\lantern\tgbridgelinker\telegram\ItemViews.class
+dev\lantern\tgbridgelinker\telegram\TelegramBotService.class
+dev\lantern\tgbridgelinker\telegram\ItemViews$View.class
+dev\lantern\tgbridgelinker\telegram\MenuService.class
 dev\lantern\tgbridgelinker\TgBridgeLinkerPlugin$LinkRecord.class
 dev\lantern\tgbridgelinker\TgBridgeLinkerPlugin$PlaceholderProcessResult.class

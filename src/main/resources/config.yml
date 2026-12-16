@@ -63,6 +63,9 @@ telegram-commands:
   access: linked
   # Telegram user IDs allowed to use admin-only features / view others (empty = none)
   admin-ids: []
+  # Кто может смотреть данные ДРУГИХ игроков (/playerinfo НИК, /stats НИК, /invasuser НИК, /enderasuser НИК, /itemasuser НИК):
+  # linked = любой привязанный игрок, admins = только admin-ids, none = никто
+  others-access: linked
   playerinfo:
     enabled: true
     allow-others: true
@@ -86,6 +89,14 @@ telegram-commands:
 interactive:
   # true = писать в консоль, что нашлось в сообщениях MC->TG (для диагностики)
   debug: false
+  # Подписи под картинками. Плейсхолдеры: %player%, %item%, %level% (уровень опыта), \n - перенос строки
+  captions:
+    item: "%player% показывает %item%"
+    inv: "%player% показывает свой инвентарь\nУровень чар: %level%"
+    ender: "%player% показывает свой эндер сундук"
+    command-item: "%player%: %item%"
+    command-inv: "Инвентарь %player%\nУровень чар: %level%"
+    command-ender: "Эндер сундук %player%"
   # Replace !@McName with @telegramusername (or linked name fallback) when forwarding MC->TG
   mention-tagging:
     enabled: true
@@ -107,6 +118,9 @@ interactive:
     render-images: true
     # Also keep the original MC chat message in Minecraft (true) or cancel it (false)
     keep-original-mc-message: true
+    # Если в сообщении только [item]/[inv]/[ender] (без другого текста), не отправлять текст "Ник › [item]",
+    # а показывать только картинку. В Discord текст остаётся, здесь можно выключить.
+    hide-message-if-only-placeholder: true
     # Replace placeholder keywords in forwarded Telegram text with readable labels
     replace-in-text: true
 

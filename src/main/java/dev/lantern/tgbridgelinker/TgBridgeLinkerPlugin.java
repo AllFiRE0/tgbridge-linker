@@ -261,6 +261,7 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
         }
         reloadConfig();
         loadLinks();
+        if (telegramBotService != null) telegramBotService.menus().reload();
         sender.sendMessage(msg("reload"));
         return true;
     }
@@ -600,6 +601,7 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
             registerMessageHandler.invoke(bot, tgRawMessageConsumer);
             commandHooked = true;
             getLogger().info("Registered Telegram /link message handler.");
+            installEarlyCommands(bot);
         } catch (Throwable t) {
             getLogger().log(Level.WARNING, "Failed to register Telegram /link handler: " + t.getMessage(), t);
         }
@@ -633,6 +635,17 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
             // Allow /link command messages to be consumed by our handler without forwarding
             if (text != null && text.trim().toLowerCase(Locale.ROOT).startsWith("/link")) {
                 cancelEvent(event);
+                return;
+            }
+
+            // /playerinfo, /inv, /ender, /item ...: не пересылаем в игру, обрабатываем сами
+            if (text != null && telegramBotService != null && TelegramBotService.isCommandText(text)) {
+                Object chat = tgMessage.getClass().getMethod("getChat").invoke(tgMessage);
+                long chatId = (long) chat.getClass().getMethod("getId").invoke(chat);
+                Object thread = tgMessage.getClass().getMethod("getMessageThreadId").invoke(tgMessage);
+                int messageId = (int) tgMessage.getClass().getMethod("getMessageId").invoke(tgMessage);
+                cancelEvent(event);
+                telegramBotService.dispatchCommand(chatId, thread instanceof Number n ? n.intValue() : null, tgId, messageId, text.trim());
                 return;
             }
 
@@ -723,6 +736,12 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
                     }
                     if (pr.hasRenderRequests() && telegramBotService != null && getConfig().getBoolean("interactive.render-placeholders.render-images", true)) {
                         schedulePlaceholderRenders(pr);
+                        if (getConfig().getBoolean("interactive.render-placeholders.hide-message-if-only-placeholder", true)
+                                && onlyRenderTokens(text)) {
+                            // в Telegram приходит только картинка, без текстового "Ник › [item]"
+                            cancelEvent(event);
+                            return;
+                        }
                     }
                 }
             }
@@ -749,7 +768,7 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
             if (lower.startsWith("/link")) {
                 String[] parts = text.split("\\s+", 2);
                 if (parts.length < 2) {
-                    replyToTelegram(tgMessage, "Ð˜ÑÐ¿Ð¾Ð»ÑŒÐ·Ð¾Ð²Ð°Ð½Ð¸Ðµ: /link ÐšÐžÐ” (ÐºÐ¾Ð´ Ð¼Ð¾Ð¶Ð½Ð¾ Ð¿Ð¾Ð»ÑƒÑ‡Ð¸Ñ‚ÑŒ Ð² Ð¸Ð³Ñ€Ðµ: /tglink)");
+                    replyToTelegram(tgMessage, "Использование: /link КОД (код можно получить в игре: /tg link)");
                     return;
                 }
                 code = parts[1].trim().toUpperCase(Locale.ROOT);
@@ -861,6 +880,13 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
         } catch (Throwable t) {
             getLogger().log(Level.WARNING, "Не удалось записать текст сообщения tgbridge: " + t);
         }
+    }
+
+    /** true, если после удаления [item]/[inv]/[ender] в тексте не осталось букв и цифр. */
+    private static boolean onlyRenderTokens(String text) {
+        if (text == null) return false;
+        String rest = text.replaceAll("(?i)\\[(item|inv|ender)]", "");
+        return !rest.codePoints().anyMatch(Character::isLetterOrDigit);
     }
 
     private record RenderRequest(String type, String playerName, UUID playerUuid) {}
@@ -989,6 +1015,24 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
         return matched;
     }
 
+    /** Подпись к картинке. kind: item | inv | ender | command-item | command-inv | command-ender. HTML уже экранирован. */
+    public String captionFor(String kind, Player player, org.bukkit.inventory.ItemStack item) {
+        String def = switch (kind) {
+            case "item" -> "%player% показывает %item%";
+            case "inv" -> "%player% показывает свой инвентарь\nУровень чар: %level%";
+            case "ender" -> "%player% показывает свой эндер сундук";
+            case "command-item" -> "%player%: %item%";
+            case "command-inv" -> "Инвентарь %player%\nУровень чар: %level%";
+            default -> "Эндер сундук %player%";
+        };
+        String template = getConfig().getString("interactive.captions." + kind, def);
+        String itemName = item == null || interactiveRenderService == null ? "" : interactiveRenderService.itemName(player, item);
+        return TelegramBotService.escapeHtml(template.replace("\\n", "\n")
+                .replace("%player%", player.getName())
+                .replace("%item%", itemName)
+                .replace("%level%", String.valueOf(player.getLevel())));
+    }
+
     private void schedulePlaceholderRenders(PlaceholderProcessResult pr) {
         if (telegramBotService == null || pr == null || !pr.hasRenderRequests()) return;
         java.util.List<ChatTarget> chats = getRenderChatTargets();
@@ -1009,6 +1053,14 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
                         getLogger().warning("Cannot render " + req.type() + " placeholder: InteractiveRenderService is not initialized.");
                         return;
                     }
+                    if (req.type().equals("inv") || req.type().equals("ender")) {
+                        boolean ender = req.type().equals("ender");
+                        for (ChatTarget chat : chats) {
+                            telegramBotService.getViews().openInventory(chat.chatId(), chat.threadId(), player, ender,
+                                    captionFor(ender ? "ender" : "inv", player, null));
+                        }
+                        return;
+                    }
                     byte[] png;
                     String caption;
                     switch (req.type()) {
@@ -1019,27 +1071,19 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
                                 return;
                             }
                             png = interactiveRenderService.renderItem(player, hand);
-                            caption = "[item] " + safeItemName(hand) + " x" + hand.getAmount() + "\nPlayer: " + player.getName();
-                        }
-                        case "inv" -> {
-                            png = interactiveRenderService.renderInventory(player, player.getInventory(), false);
-                            caption = "[inv] " + player.getName();
-                        }
-                        case "ender" -> {
-                            png = interactiveRenderService.renderInventory(player, player.getEnderChest(), true);
-                            caption = "[ender] " + player.getName();
+                            caption = captionFor("item", player, hand);
                         }
                         default -> { return; }
                     }
                     if (png == null) {
                         getLogger().warning("Render returned null for " + req.type() + " (InteractiveChatDiscordSrvAddon renderer unavailable or failed). Sending text fallback.");
                         for (ChatTarget chat : chats) {
-                            telegramBotService.sendAutoDelete(chat.chatId(), chat.threadId(), TelegramBotService.escapeHtml(caption) + "\n<i>(Image render unavailable)</i>");
+                            telegramBotService.sendAutoDelete(chat.chatId(), chat.threadId(), caption + "\n<i>(Image render unavailable)</i>");
                         }
                         return;
                     }
                     for (ChatTarget chat : chats) {
-                        telegramBotService.sendPhotoAutoDelete(chat.chatId(), chat.threadId(), png, TelegramBotService.escapeHtml(caption), null);
+                        telegramBotService.sendPhotoAutoDelete(chat.chatId(), chat.threadId(), png, caption, null);
                     }
                 } catch (Throwable t) {
                     getLogger().log(Level.WARNING, "Render dispatch failed: " + t.getMessage(), t);
@@ -1344,6 +1388,56 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
         }
         sb.append("\"");
         return sb.toString();
+    }
+
+    /**
+     * Команда /list зашита в tgbridge и срабатывает раньше всех обработчиков плагинов, поэтому её меню
+     * нельзя поймать обычным событием. Добавляем свой обработчик в начало списка команд tgbridge.
+     */
+    @SuppressWarnings("unchecked")
+    private void installEarlyCommands(Object bot) {
+        try {
+            Field f = bot.getClass().getDeclaredField("commandHandlers");
+            f.setAccessible(true);
+            java.util.List<Object> list = (java.util.List<Object>) f.get(bot);
+            Class<?> fn2 = Class.forName("kotlin.jvm.functions.Function2", true, bot.getClass().getClassLoader());
+            Object handler = java.lang.reflect.Proxy.newProxyInstance(fn2.getClassLoader(), new Class<?>[]{fn2}, (proxy, method, args) -> {
+                if (!method.getName().equals("invoke") || args == null || args.length < 1) {
+                    return switch (method.getName()) {
+                        case "hashCode" -> System.identityHashCode(proxy);
+                        case "equals" -> proxy == args[0];
+                        default -> "ListMenuHandler";
+                    };
+                }
+                try {
+                    return handleEarlyListCommand(args[0]);
+                } catch (Throwable t) {
+                    getLogger().log(Level.WARNING, "/list handler: " + t);
+                    return Boolean.FALSE;
+                }
+            });
+            list.add(0, handler);
+            getLogger().info("Registered /list menu handler (overrides tgbridge /list).");
+        } catch (Throwable t) {
+            getLogger().warning("Could not override tgbridge /list (" + t + "). Use /playerlist instead.");
+        }
+    }
+
+    private Boolean handleEarlyListCommand(Object tgMessage) throws Exception {
+        if (telegramBotService == null || tgMessage == null) return Boolean.FALSE;
+        Object tgText = tgMessage.getClass().getMethod("getTgText").invoke(tgMessage);
+        if (tgText == null) return Boolean.FALSE;
+        String text = String.valueOf(tgText.getClass().getMethod("getText").invoke(tgText)).trim();
+        if (!text.matches("(?i)^/list(@\\w+)?(\\s.*)?$")) return Boolean.FALSE;
+        Object chat = tgMessage.getClass().getMethod("getChat").invoke(tgMessage);
+        Object from = tgMessage.getClass().getMethod("getFrom").invoke(tgMessage);
+        if (chat == null || from == null) return Boolean.FALSE;
+        long chatId = (long) chat.getClass().getMethod("getId").invoke(chat);
+        long fromId = (long) from.getClass().getMethod("getId").invoke(from);
+        Object thread = tgMessage.getClass().getMethod("getMessageThreadId").invoke(tgMessage);
+        int messageId = (int) tgMessage.getClass().getMethod("getMessageId").invoke(tgMessage);
+        telegramBotService.dispatchCommand(chatId, thread instanceof Number n ? n.intValue() : null, fromId, messageId, text);
+        return Boolean.TRUE;
     }
 
     private void cancelEvent(Object event) {
