@@ -636,6 +636,17 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
                 return;
             }
 
+            // /playerinfo, /inv, /ender, /item ...: не пересылаем в игру, обрабатываем сами
+            if (text != null && telegramBotService != null && TelegramBotService.isCommandText(text)) {
+                Object chat = tgMessage.getClass().getMethod("getChat").invoke(tgMessage);
+                long chatId = (long) chat.getClass().getMethod("getId").invoke(chat);
+                Object thread = tgMessage.getClass().getMethod("getMessageThreadId").invoke(tgMessage);
+                int messageId = (int) tgMessage.getClass().getMethod("getMessageId").invoke(tgMessage);
+                cancelEvent(event);
+                telegramBotService.dispatchCommand(chatId, thread instanceof Number n ? n.intValue() : null, tgId, messageId, text.trim());
+                return;
+            }
+
             LinkRecord rec = linksByTgId.get(tgId);
             if (rec == null) {
                 cancelEvent(event);
@@ -723,6 +734,12 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
                     }
                     if (pr.hasRenderRequests() && telegramBotService != null && getConfig().getBoolean("interactive.render-placeholders.render-images", true)) {
                         schedulePlaceholderRenders(pr);
+                        if (getConfig().getBoolean("interactive.render-placeholders.hide-message-if-only-placeholder", true)
+                                && onlyRenderTokens(text)) {
+                            // в Telegram приходит только картинка, без текстового "Ник › [item]"
+                            cancelEvent(event);
+                            return;
+                        }
                     }
                 }
             }
@@ -749,7 +766,7 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
             if (lower.startsWith("/link")) {
                 String[] parts = text.split("\\s+", 2);
                 if (parts.length < 2) {
-                    replyToTelegram(tgMessage, "Ð˜ÑÐ¿Ð¾Ð»ÑŒÐ·Ð¾Ð²Ð°Ð½Ð¸Ðµ: /link ÐšÐžÐ” (ÐºÐ¾Ð´ Ð¼Ð¾Ð¶Ð½Ð¾ Ð¿Ð¾Ð»ÑƒÑ‡Ð¸Ñ‚ÑŒ Ð² Ð¸Ð³Ñ€Ðµ: /tglink)");
+                    replyToTelegram(tgMessage, "Использование: /link КОД (код можно получить в игре: /tg link)");
                     return;
                 }
                 code = parts[1].trim().toUpperCase(Locale.ROOT);
@@ -861,6 +878,13 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
         } catch (Throwable t) {
             getLogger().log(Level.WARNING, "Не удалось записать текст сообщения tgbridge: " + t);
         }
+    }
+
+    /** true, если после удаления [item]/[inv]/[ender] в тексте не осталось букв и цифр. */
+    private static boolean onlyRenderTokens(String text) {
+        if (text == null) return false;
+        String rest = text.replaceAll("(?i)\\[(item|inv|ender)]", "");
+        return !rest.codePoints().anyMatch(Character::isLetterOrDigit);
     }
 
     private record RenderRequest(String type, String playerName, UUID playerUuid) {}
@@ -989,6 +1013,24 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
         return matched;
     }
 
+    /** Подпись к картинке. kind: item | inv | ender | command-item | command-inv | command-ender. HTML уже экранирован. */
+    public String captionFor(String kind, Player player, org.bukkit.inventory.ItemStack item) {
+        String def = switch (kind) {
+            case "item" -> "%player% показывает %item%";
+            case "inv" -> "%player% показывает свой инвентарь\nУровень чар: %level%";
+            case "ender" -> "%player% показывает свой эндер сундук";
+            case "command-item" -> "%player%: %item%";
+            case "command-inv" -> "Инвентарь %player%\nУровень чар: %level%";
+            default -> "Эндер сундук %player%";
+        };
+        String template = getConfig().getString("interactive.captions." + kind, def);
+        String itemName = item == null || interactiveRenderService == null ? "" : interactiveRenderService.itemName(player, item);
+        return TelegramBotService.escapeHtml(template.replace("\\n", "\n")
+                .replace("%player%", player.getName())
+                .replace("%item%", itemName)
+                .replace("%level%", String.valueOf(player.getLevel())));
+    }
+
     private void schedulePlaceholderRenders(PlaceholderProcessResult pr) {
         if (telegramBotService == null || pr == null || !pr.hasRenderRequests()) return;
         java.util.List<ChatTarget> chats = getRenderChatTargets();
@@ -1009,6 +1051,14 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
                         getLogger().warning("Cannot render " + req.type() + " placeholder: InteractiveRenderService is not initialized.");
                         return;
                     }
+                    if (req.type().equals("inv") || req.type().equals("ender")) {
+                        boolean ender = req.type().equals("ender");
+                        for (ChatTarget chat : chats) {
+                            telegramBotService.getViews().openInventory(chat.chatId(), chat.threadId(), player, ender,
+                                    captionFor(ender ? "ender" : "inv", player, null));
+                        }
+                        return;
+                    }
                     byte[] png;
                     String caption;
                     switch (req.type()) {
@@ -1019,27 +1069,19 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
                                 return;
                             }
                             png = interactiveRenderService.renderItem(player, hand);
-                            caption = "[item] " + safeItemName(hand) + " x" + hand.getAmount() + "\nPlayer: " + player.getName();
-                        }
-                        case "inv" -> {
-                            png = interactiveRenderService.renderInventory(player, player.getInventory(), false);
-                            caption = "[inv] " + player.getName();
-                        }
-                        case "ender" -> {
-                            png = interactiveRenderService.renderInventory(player, player.getEnderChest(), true);
-                            caption = "[ender] " + player.getName();
+                            caption = captionFor("item", player, hand);
                         }
                         default -> { return; }
                     }
                     if (png == null) {
                         getLogger().warning("Render returned null for " + req.type() + " (InteractiveChatDiscordSrvAddon renderer unavailable or failed). Sending text fallback.");
                         for (ChatTarget chat : chats) {
-                            telegramBotService.sendAutoDelete(chat.chatId(), chat.threadId(), TelegramBotService.escapeHtml(caption) + "\n<i>(Image render unavailable)</i>");
+                            telegramBotService.sendAutoDelete(chat.chatId(), chat.threadId(), caption + "\n<i>(Image render unavailable)</i>");
                         }
                         return;
                     }
                     for (ChatTarget chat : chats) {
-                        telegramBotService.sendPhotoAutoDelete(chat.chatId(), chat.threadId(), png, TelegramBotService.escapeHtml(caption), null);
+                        telegramBotService.sendPhotoAutoDelete(chat.chatId(), chat.threadId(), png, caption, null);
                     }
                 } catch (Throwable t) {
                     getLogger().log(Level.WARNING, "Render dispatch failed: " + t.getMessage(), t);

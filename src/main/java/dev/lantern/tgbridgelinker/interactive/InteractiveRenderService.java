@@ -86,6 +86,32 @@ public final class InteractiveRenderService {
         return null;
     }
 
+    /** Название предмета на языке ICDSRA (как в Discord), без цветовых кодов. */
+    public String itemName(Player player, ItemStack item) {
+        try {
+            if (isIcdsrAddonPresent()) {
+                Class<?> utils = Class.forName("com.loohp.interactivechatdiscordsrvaddon.utils.DiscordItemStackUtils");
+                Class<?> factory = Class.forName("com.loohp.interactivechat.objectholders.ICPlayerFactory");
+                Class<?> main = Class.forName("com.loohp.interactivechatdiscordsrvaddon.InteractiveChatDiscordSrvAddon");
+                Object addon = main.getField("plugin").get(null);
+                String language = String.valueOf(addon.getClass().getField("language").get(addon));
+                Object icPlayer = factory.getMethod("getICPlayer", Player.class).invoke(null, player);
+                for (Method m : utils.getMethods()) {
+                    Class<?>[] p = m.getParameterTypes();
+                    if (m.getName().equals("getItemNameForDiscord") && p.length == 3 && p[1].getName().endsWith("OfflineICPlayer")) {
+                        Object r = m.invoke(null, item, icPlayer, language);
+                        if (r != null && !String.valueOf(r).isBlank()) return org.bukkit.ChatColor.stripColor(String.valueOf(r));
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            plugin.getLogger().log(Level.FINE, "item name via ICDSRA failed: " + t);
+        }
+        if (item.hasItemMeta() && item.getItemMeta().hasDisplayName()) return org.bukkit.ChatColor.stripColor(item.getItemMeta().getDisplayName());
+        String n = item.getType().name().toLowerCase(java.util.Locale.ROOT).replace('_', ' ');
+        return n.isEmpty() ? "item" : Character.toUpperCase(n.charAt(0)) + n.substring(1);
+    }
+
     private byte[] renderTooltipViaIcdsr(Player player, ItemStack item) throws Exception {
         Class<?> imageGen = Class.forName("com.loohp.interactivechatdiscordsrvaddon.graphics.ImageGeneration");
         Class<?> utils = Class.forName("com.loohp.interactivechatdiscordsrvaddon.utils.DiscordItemStackUtils");
@@ -124,7 +150,38 @@ public final class InteractiveRenderService {
         if (render == null) throw new NoSuchMethodException("ImageGeneration.getToolTipImage(List, Key)");
         Object result = render.invoke(null, components, key);
         if (!(result instanceof BufferedImage img)) return null;
-        return toPng(upscale(img, 4));
+        BufferedImage icon = null;
+        try {
+            icon = iconViaIcdsr(player, item);
+        } catch (Throwable ignored) {
+        }
+        return toPng(withIcon(upscale(img, 4), icon));
+    }
+
+    private BufferedImage iconViaIcdsr(Player player, ItemStack item) throws Exception {
+        Class<?> imageGen = Class.forName("com.loohp.interactivechatdiscordsrvaddon.graphics.ImageGeneration");
+        Class<?> factory = Class.forName("com.loohp.interactivechat.objectholders.ICPlayerFactory");
+        Object icPlayer = factory.getMethod("getICPlayer", Player.class).invoke(null, player);
+        Method target = exact(imageGen, "getItemStackImage", ItemStack.class);
+        if (target == null) return null;
+        Object result = target.invoke(null, buildArgs(target.getParameterTypes(), icPlayer, player, item, null));
+        return result instanceof BufferedImage img ? img : null;
+    }
+
+    /** Как embed в Discord: иконка предмета сверху справа, ниже тултип. */
+    private static BufferedImage withIcon(BufferedImage tooltip, BufferedImage icon) {
+        if (icon == null) return tooltip;
+        int pad = 16, iconSize = 96;
+        BufferedImage out = new BufferedImage(tooltip.getWidth() + pad * 2,
+                tooltip.getHeight() + pad * 2 + iconSize + 8, BufferedImage.TYPE_INT_ARGB);
+        java.awt.Graphics2D g = out.createGraphics();
+        g.setColor(new java.awt.Color(0x1E1F22));
+        g.fillRect(0, 0, out.getWidth(), out.getHeight());
+        g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+        g.drawImage(icon, out.getWidth() - pad - iconSize, pad, iconSize, iconSize, null);
+        g.drawImage(tooltip, pad, pad + iconSize + 8, null);
+        g.dispose();
+        return out;
     }
 
     /** Пиксельная графика Minecraft: увеличиваем без сглаживания, иначе в Telegram картинка мелкая. */
