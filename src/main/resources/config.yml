@@ -63,6 +63,9 @@ telegram-commands:
   access: linked
   # Telegram user IDs allowed to use admin-only features / view others (empty = none)
   admin-ids: []
+  # Кто может смотреть данные ДРУГИХ игроков (/playerinfo НИК, /stats НИК, /invasuser НИК, /enderasuser НИК, /itemasuser НИК):
+  # linked = любой привязанный игрок, admins = только admin-ids, none = никто
+  others-access: linked
   playerinfo:
     enabled: true
     allow-others: true

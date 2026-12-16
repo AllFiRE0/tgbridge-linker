@@ -261,6 +261,7 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
         }
         reloadConfig();
         loadLinks();
+        if (telegramBotService != null) telegramBotService.menus().reload();
         sender.sendMessage(msg("reload"));
         return true;
     }
@@ -600,6 +601,7 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
             registerMessageHandler.invoke(bot, tgRawMessageConsumer);
             commandHooked = true;
             getLogger().info("Registered Telegram /link message handler.");
+            installEarlyCommands(bot);
         } catch (Throwable t) {
             getLogger().log(Level.WARNING, "Failed to register Telegram /link handler: " + t.getMessage(), t);
         }
@@ -1386,6 +1388,56 @@ public final class TgBridgeLinkerPlugin extends JavaPlugin implements TabComplet
         }
         sb.append("\"");
         return sb.toString();
+    }
+
+    /**
+     * Команда /list зашита в tgbridge и срабатывает раньше всех обработчиков плагинов, поэтому её меню
+     * нельзя поймать обычным событием. Добавляем свой обработчик в начало списка команд tgbridge.
+     */
+    @SuppressWarnings("unchecked")
+    private void installEarlyCommands(Object bot) {
+        try {
+            Field f = bot.getClass().getDeclaredField("commandHandlers");
+            f.setAccessible(true);
+            java.util.List<Object> list = (java.util.List<Object>) f.get(bot);
+            Class<?> fn2 = Class.forName("kotlin.jvm.functions.Function2", true, bot.getClass().getClassLoader());
+            Object handler = java.lang.reflect.Proxy.newProxyInstance(fn2.getClassLoader(), new Class<?>[]{fn2}, (proxy, method, args) -> {
+                if (!method.getName().equals("invoke") || args == null || args.length < 1) {
+                    return switch (method.getName()) {
+                        case "hashCode" -> System.identityHashCode(proxy);
+                        case "equals" -> proxy == args[0];
+                        default -> "ListMenuHandler";
+                    };
+                }
+                try {
+                    return handleEarlyListCommand(args[0]);
+                } catch (Throwable t) {
+                    getLogger().log(Level.WARNING, "/list handler: " + t);
+                    return Boolean.FALSE;
+                }
+            });
+            list.add(0, handler);
+            getLogger().info("Registered /list menu handler (overrides tgbridge /list).");
+        } catch (Throwable t) {
+            getLogger().warning("Could not override tgbridge /list (" + t + "). Use /playerlist instead.");
+        }
+    }
+
+    private Boolean handleEarlyListCommand(Object tgMessage) throws Exception {
+        if (telegramBotService == null || tgMessage == null) return Boolean.FALSE;
+        Object tgText = tgMessage.getClass().getMethod("getTgText").invoke(tgMessage);
+        if (tgText == null) return Boolean.FALSE;
+        String text = String.valueOf(tgText.getClass().getMethod("getText").invoke(tgText)).trim();
+        if (!text.matches("(?i)^/list(@\\w+)?(\\s.*)?$")) return Boolean.FALSE;
+        Object chat = tgMessage.getClass().getMethod("getChat").invoke(tgMessage);
+        Object from = tgMessage.getClass().getMethod("getFrom").invoke(tgMessage);
+        if (chat == null || from == null) return Boolean.FALSE;
+        long chatId = (long) chat.getClass().getMethod("getId").invoke(chat);
+        long fromId = (long) from.getClass().getMethod("getId").invoke(from);
+        Object thread = tgMessage.getClass().getMethod("getMessageThreadId").invoke(tgMessage);
+        int messageId = (int) tgMessage.getClass().getMethod("getMessageId").invoke(tgMessage);
+        telegramBotService.dispatchCommand(chatId, thread instanceof Number n ? n.intValue() : null, fromId, messageId, text);
+        return Boolean.TRUE;
     }
 
     private void cancelEvent(Object event) {

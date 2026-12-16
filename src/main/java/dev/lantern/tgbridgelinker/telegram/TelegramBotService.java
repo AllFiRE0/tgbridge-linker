@@ -41,6 +41,8 @@ public final class TelegramBotService extends TelegramLongPollingBot {
         return t;
     });
     private final ItemViews views;
+    private final PlayerCommands commands;
+    private final MenuService menus;
 
     public TelegramBotService(TgBridgeLinkerPlugin plugin, String token, String username) {
         super(token);
@@ -48,12 +50,16 @@ public final class TelegramBotService extends TelegramLongPollingBot {
         this.token = token;
         this.username = username == null ? "" : username;
         this.views = new ItemViews(plugin, this);
+        this.commands = new PlayerCommands(plugin, this);
+        this.menus = new MenuService(plugin, this);
         scheduler.scheduleWithFixedDelay(() -> {
-            try { views.sweep(); } catch (Throwable ignored) {}
+            try { views.sweep(); menus.sweep(); } catch (Throwable ignored) {}
         }, 5, 5, TimeUnit.SECONDS);
     }
 
     public ItemViews getViews() { return views; }
+    public MenuService menus() { return menus; }
+    PlayerCommands commands() { return commands; }
 
     public void start() throws Exception {
         if (token == null || token.isBlank()) throw new IllegalArgumentException("Telegram bot token is empty");
@@ -90,8 +96,9 @@ public final class TelegramBotService extends TelegramLongPollingBot {
         }
     }
 
-    private static final java.util.Set<String> COMMANDS = java.util.Set.of("/playerinfo", "/playerlist", "/online",
-            "/inv", "/invplayer", "/inventory", "/ender", "/enderchest", "/item", "/itemplayer");
+    private static final java.util.Set<String> COMMANDS = java.util.Set.of("/playerinfo", "/stats", "/playerlist", "/online", "/list", "/menu",
+            "/inv", "/invplayer", "/invasuser", "/inventory", "/ender", "/enderasuser", "/enderchest",
+            "/item", "/itemasuser", "/itemplayer");
     private final Map<String, Long> handledCommands = new ConcurrentHashMap<>();
 
     public static boolean isCommandText(String text) {
@@ -122,13 +129,21 @@ public final class TelegramBotService extends TelegramLongPollingBot {
         if (!isAllowedChat(chatId, threadId)) return;
         if (!plugin.getConfig().getBoolean("telegram-commands.enabled", true)) return;
         try {
-            switch (cmd) {
-                case "/playerinfo" -> handlePlayerInfo(chatId, threadId, fromId, text);
-                case "/playerlist", "/online" -> handlePlayerList(chatId, threadId, fromId);
-                case "/inv", "/invplayer", "/inventory" -> handleInv(chatId, threadId, fromId, text, false);
-                case "/ender", "/enderchest" -> handleInv(chatId, threadId, fromId, text, true);
-                case "/item", "/itemplayer" -> handleItem(chatId, threadId, fromId, text);
-                default -> { }
+            String[] words = text.trim().split("\\s+");
+            String[] args = java.util.Arrays.copyOfRange(words, 1, words.length);
+            String name = cmd.substring(1);
+            switch (name) {
+                case "menu" -> {
+                    if (ensureLinked(chatId, threadId, fromId)) menus.open(chatId, threadId, fromId, "main");
+                }
+                case "list", "playerlist", "online" -> {
+                    if (!plugin.getConfig().getBoolean("telegram-commands.playerlist.enabled", true)) {
+                        sendAutoDelete(chatId, threadId, plugin.msgPlain("tg-cmd-disabled"));
+                    } else if (ensureLinked(chatId, threadId, fromId)) {
+                        menus.open(chatId, threadId, fromId, "online");
+                    }
+                }
+                default -> commands.run(chatId, threadId, fromId, name, args);
             }
         } catch (Throwable t) {
             plugin.getLogger().log(java.util.logging.Level.WARNING, "Telegram command error: " + t, t);
@@ -152,108 +167,12 @@ public final class TelegramBotService extends TelegramLongPollingBot {
         return Bukkit.getPlayer(uuid);
     }
 
-    private boolean ensureLinked(long chatId, Integer threadId, long fromId) {
+    boolean ensureLinked(long chatId, Integer threadId, long fromId) {
         String mode = plugin.getConfig().getString("telegram-commands.access", "linked");
         if (!"linked".equalsIgnoreCase(mode)) return true;
         if (plugin.getLinkedMinecraftUuid(fromId) != null) return true;
         sendAutoDelete(chatId, threadId, plugin.msgPlain("tg-cmd-not-linked"));
         return false;
-    }
-
-    private boolean isAdmin(long fromId) {
-        return plugin.getConfig().getLongList("telegram-commands.admin-ids").contains(fromId);
-    }
-
-    private Player resolveTargetPlayer(long chatId, Integer threadId, long fromId, String cmdText, boolean allowOthersPath) {
-        String[] parts = cmdText.trim().split("\\s+", 2);
-        if (parts.length > 1) {
-            String wanted = parts[1].trim();
-            if (!allowOthersPath) {
-                sendAutoDelete(chatId, threadId, "Only self lookup is allowed.");
-                return null;
-            }
-            if (!isAdmin(fromId)) {
-                Player self = resolveLinkedOnlinePlayer(fromId);
-                if (self != null && self.getName().equalsIgnoreCase(wanted)) return self;
-                sendAutoDelete(chatId, threadId, "Only admins can query other players.");
-                return null;
-            }
-            Player p = Bukkit.getPlayerExact(wanted);
-            if (p != null) return p;
-            sendAutoDelete(chatId, threadId, plugin.msgPlain("tg-cmd-player-not-found"));
-            return null;
-        }
-        Player self = resolveLinkedOnlinePlayer(fromId);
-        if (self == null) sendAutoDelete(chatId, threadId, plugin.msgPlain("tg-cmd-player-not-found"));
-        return self;
-    }
-
-    private void handlePlayerInfo(long chatId, Integer threadId, long fromId, String cmdText) {
-        if (!plugin.getConfig().getBoolean("telegram-commands.playerinfo.enabled", true)) { sendAutoDelete(chatId, threadId, plugin.msgPlain("tg-cmd-disabled")); return; }
-        if (!ensureLinked(chatId, threadId, fromId)) return;
-        Player target = resolveTargetPlayer(chatId, threadId, fromId, cmdText, plugin.getConfig().getBoolean("telegram-commands.playerinfo.allow-others", true));
-        if (target == null) {
-            String[] parts = cmdText.trim().split("\\s+", 2);
-            if (parts.length > 1 && isAdmin(fromId)) {
-                OfflinePlayer off = Bukkit.getOfflinePlayer(parts[1].trim());
-                if (off != null && (off.getName() != null || off.hasPlayedBefore())) {
-                    sendAutoDelete(chatId, threadId, "<b>" + escape(off.getName() == null ? parts[1].trim() : off.getName()) + "</b>\n" + (off.isOnline() ? "Online" : "Offline"));
-                }
-            }
-            return;
-        }
-        sendAutoDelete(chatId, threadId, plugin.getInteractiveRenderService().formatPlayerInfo(target));
-    }
-
-    private void handlePlayerList(long chatId, Integer threadId, long fromId) {
-        if (!plugin.getConfig().getBoolean("telegram-commands.playerlist.enabled", true)) { sendAutoDelete(chatId, threadId, plugin.msgPlain("tg-cmd-disabled")); return; }
-        if (!ensureLinked(chatId, threadId, fromId)) return;
-        java.util.Collection<? extends Player> online = Bukkit.getOnlinePlayers();
-        StringBuilder sb = new StringBuilder();
-        sb.append("<b>Online players (").append(online.size()).append(")</b>");
-        int i = 0;
-        for (Player p : online) {
-            sb.append("\n").append(++i).append(". ").append(escape(p.getName()));
-            if (i >= 80) { sb.append("\n..."); break; }
-        }
-        if (online.isEmpty()) sb.append("\n<i>No players online</i>");
-        if (plugin.getConfig().getBoolean("telegram-commands.playerlist.auto-delete", true)) {
-            sendAutoDelete(chatId, threadId, sb.toString());
-        } else {
-            sendPlain(chatId, threadId, sb.toString());
-        }
-    }
-
-    private void handleItem(long chatId, Integer threadId, long fromId, String cmdText) {
-        if (!plugin.getConfig().getBoolean("telegram-commands.item.enabled", true)) { sendAutoDelete(chatId, threadId, plugin.msgPlain("tg-cmd-disabled")); return; }
-        if (!ensureLinked(chatId, threadId, fromId)) return;
-        Player p = resolveTargetPlayer(chatId, threadId, fromId, cmdText, plugin.getConfig().getBoolean("telegram-commands.item.allow-others", true));
-        if (p == null) return;
-        ItemStack item = p.getInventory().getItemInMainHand();
-        if (item == null || item.getType().isAir()) {
-            sendAutoDelete(chatId, threadId, "Hand is empty.");
-            return;
-        }
-        Bukkit.getScheduler().runTask(plugin, () -> {
-            try {
-                byte[] png = plugin.getInteractiveRenderService().renderItem(p, item);
-                String caption = plugin.captionFor("command-item", p, item);
-                if (png != null) sendPhotoAutoDelete(chatId, threadId, png, caption, null);
-                else sendAutoDelete(chatId, threadId, caption + "\n\n<i>(Image render unavailable: InteractiveChatDiscordSrvAddon required)</i>");
-            } catch (Throwable t) {
-                sendAutoDelete(chatId, threadId, "Render error: " + escape(String.valueOf(t.getMessage())));
-            }
-        });
-    }
-
-    private void handleInv(long chatId, Integer threadId, long fromId, String cmdText, boolean ender) {
-        String base = ender ? "telegram-commands.ender" : "telegram-commands.inv";
-        if (!plugin.getConfig().getBoolean(base + ".enabled", true)) { sendAutoDelete(chatId, threadId, plugin.msgPlain("tg-cmd-disabled")); return; }
-        if (!ensureLinked(chatId, threadId, fromId)) return;
-        Player p = resolveTargetPlayer(chatId, threadId, fromId, cmdText, plugin.getConfig().getBoolean(base + ".allow-others", true));
-        if (p == null) return;
-        Bukkit.getScheduler().runTask(plugin, () -> views.openInventory(chatId, threadId, p, ender,
-                plugin.captionFor(ender ? "command-ender" : "command-inv", p, null)));
     }
 
     private void sendTextInventoryFallback(long chatId, Integer threadId, Player p, boolean ender) {
@@ -277,6 +196,8 @@ public final class TelegramBotService extends TelegramLongPollingBot {
         String data = cq.getData();
         if (data != null && data.startsWith("v:")) {
             views.onCallback(cq);
+        } else if (data != null && data.startsWith("m:")) {
+            menus.onCallback(cq);
         } else {
             answer(cq.getId(), "Кнопка устарела", false);
         }
